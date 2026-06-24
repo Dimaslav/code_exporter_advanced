@@ -4,7 +4,6 @@ import sys
 import time
 import re
 from pathlib import Path
-from typing import Optional
 
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
@@ -20,32 +19,229 @@ except ImportError:
 APP_ORG = "ProjectCodeExporter"
 APP_NAME = "ProjectCodeExporter"
 
-MAX_PREVIEW_BYTES = 1024 * 1024          # 1 MB
-LARGE_OPERATION_WARN_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_PREVIEW_BYTES = 1024 * 1024
+LARGE_OPERATION_WARN_BYTES = 20 * 1024 * 1024
 
+
+I18N = {
+    "ru": {
+        "app_title": "✨ Project Code Exporter — AI-ready (PyQt6)",
+        "language_label": "Язык:",
+        "lang_ru_name": "Русский",
+        "lang_en_name": "Английский",
+
+        "project_folder_label": "Папка проекта:",
+        "project_placeholder": "Перетащите папку сюда или выберите через обзор...",
+        "browse": "Обзор",
+        "scan": "Сканировать",
+
+        "filters_group": "⚙️ Фильтры и настройки",
+        "extensions_label": "Расширения:",
+        "ignored_dirs_label": "Игнор. папки:",
+        "include_hidden": "Включать скрытые",
+        "recursive": "Рекурсивно",
+        "max_size_mb_label": "Макс. размер (МБ):",
+        "search_label": "Поиск:",
+        "search_placeholder": "Часть имени файла или папки...",
+        "auto_scan": "Автоскан последнего проекта",
+
+        "files_caption": "Файлы проекта (чекбокс — выбор, клик — предпросмотр)",
+        "preview_caption": "Предпросмотр файла",
+        "log_caption": "Журнал событий",
+
+        "output_file_label": "Выходной файл:",
+        "format_label": "Формат:",
+        "format_plain": "Обычный текст",
+        "format_markdown": "Markdown",
+        "tree_project": "Дерево проекта",
+        "copy_to_clipboard": "Копировать в буфер (при экспорте)",
+        "copy_only": "📋 Копировать в буфер (без файла)",
+        "export": "✨ ЭКСПОРТ ✨",
+
+        "select_all": "✅ Выбрать всё",
+        "deselect_all": "❌ Снять всё",
+        "expand_all": "🔽 Развернуть всё",
+
+        "choose_folder": "Выбрать папку проекта",
+        "save_as": "Сохранить как...",
+        "file_dialog_filter": "Текст/Markdown файлы (*.txt *.md);;Все файлы (*)",
+
+        "warning_title": "Внимание",
+        "info_title": "Информация",
+        "success_title": "Успех",
+        "error_title": "Ошибка",
+        "large_project_title": "Большой проект",
+
+        "warn_choose_folder": "Выберите папку проекта",
+        "warn_dir_not_exists": "Указанная папка не существует",
+        "warn_no_file_selected": "Не выбран ни один файл",
+        "warn_set_output": "Укажите выходной файл",
+        "warning_large_text": (
+            "Суммарный размер выбранных файлов: {size_mb:.1f} МБ.\n"
+            "{op} может быть медленным. Продолжить?"
+        ),
+        "op_export": "Экспорт",
+        "op_copy": "Копирование в буфер",
+
+        "scan_started_log": "Начато сканирование проекта",
+        "auto_scan_log": "Автоматическое сканирование последнего проекта",
+        "folder_drop_log": "Папка загружена перетаскиванием: {folder}",
+        "skipped_size": "Пропущен (размер): {path}",
+        "found_files": "Найдено файлов: {count}",
+
+        "scan_started_status": "Сканирование...",
+        "scan_finished_status": "Сканирование завершено",
+        "scan_done_status": "Найдено файлов: {count}",
+        "export_status": "Экспорт...",
+        "copy_status": "Копирование в буфер...",
+        "export_finished_status": "Экспорт завершён",
+        "copy_finished_status": "Готово (скопировано в буфер)",
+        "ready_status": "Готов",
+        "error_status": "Ошибка",
+
+        "export_done_log": "Экспорт завершён: файлов={files}, символов={chars}, строк={lines}",
+        "copy_done_log": "Скопировано в буфер: файлов={files}, символов={chars}, строк={lines}",
+        "copy_failed_log": "Не удалось скопировать в буфер: {error}",
+        "clipboard_copy_done_log": "Содержимое скопировано в буфер обмена",
+
+        "export_success": "Экспорт завершён!\n{path}",
+        "copy_success": "Содержимое скопировано в буфер обмена",
+
+        "structure_heading": "Структура проекта",
+        "project_structure": "СТРУКТУРА ПРОЕКТА:",
+        "no_selected_files": "[Нет выбранных файлов]",
+        "stats_heading": "Статистика:",
+        "files_count": "Файлов",
+        "chars_count": "Символов",
+        "lines_count": "Строк",
+        "tokens_count": "Токенов (прим.)",
+
+        "binary_file": "[Бинарный файл]",
+        "preview_too_large": "[Предпросмотр отключён: файл слишком большой]",
+        "file_not_found": "[Файл не найден]",
+        "size_label": "Размер",
+
+        "file_header_plain": "===== Файл: {path} =====",
+        "tree_header_name": "Имя",
+        "tree_header_size": "Размер",
+        "tree_header_type": "Тип",
+    },
+
+    "en": {
+        "app_title": "✨ Project Code Exporter — AI-ready (PyQt6)",
+        "language_label": "Language:",
+        "lang_ru_name": "Russian",
+        "lang_en_name": "English",
+
+        "project_folder_label": "Project folder:",
+        "project_placeholder": "Drag a folder here or choose it via Browse...",
+        "browse": "Browse",
+        "scan": "Scan",
+
+        "filters_group": "⚙️ Filters and settings",
+        "extensions_label": "Extensions:",
+        "ignored_dirs_label": "Ignored folders:",
+        "include_hidden": "Include hidden",
+        "recursive": "Recursive",
+        "max_size_mb_label": "Max size (MB):",
+        "search_label": "Search:",
+        "search_placeholder": "Part of file or folder name...",
+        "auto_scan": "Auto-scan last project",
+
+        "files_caption": "Project files (checkbox — selection, click — preview)",
+        "preview_caption": "File preview",
+        "log_caption": "Event log",
+
+        "output_file_label": "Output file:",
+        "format_label": "Format:",
+        "format_plain": "Plain text",
+        "format_markdown": "Markdown",
+        "tree_project": "Project tree",
+        "copy_to_clipboard": "Copy to clipboard (on export)",
+        "copy_only": "📋 Copy to clipboard (no file)",
+        "export": "✨ EXPORT ✨",
+
+        "select_all": "✅ Select all",
+        "deselect_all": "❌ Clear selection",
+        "expand_all": "🔽 Expand all",
+
+        "choose_folder": "Choose project folder",
+        "save_as": "Save as...",
+        "file_dialog_filter": "Text/Markdown files (*.txt *.md);;All files (*)",
+
+        "warning_title": "Warning",
+        "info_title": "Information",
+        "success_title": "Success",
+        "error_title": "Error",
+        "large_project_title": "Large project",
+
+        "warn_choose_folder": "Please choose a project folder",
+        "warn_dir_not_exists": "The specified folder does not exist",
+        "warn_no_file_selected": "No file selected",
+        "warn_set_output": "Please specify an output file",
+        "warning_large_text": (
+            "Selected files total size: {size_mb:.1f} MB.\n"
+            "{op} may be slow. Continue?"
+        ),
+        "op_export": "Export",
+        "op_copy": "Copy to clipboard",
+
+        "scan_started_log": "Started project scan",
+        "auto_scan_log": "Auto-scanning last project",
+        "folder_drop_log": "Folder loaded by drag & drop: {folder}",
+        "skipped_size": "Skipped (size): {path}",
+        "found_files": "Found files: {count}",
+
+        "scan_started_status": "Scanning...",
+        "scan_finished_status": "Scan finished",
+        "scan_done_status": "Found files: {count}",
+        "export_status": "Exporting...",
+        "copy_status": "Copying to clipboard...",
+        "export_finished_status": "Export finished",
+        "copy_finished_status": "Done (copied to clipboard)",
+        "ready_status": "Ready",
+        "error_status": "Error",
+
+        "export_done_log": "Export completed: files={files}, chars={chars}, lines={lines}",
+        "copy_done_log": "Copied to clipboard: files={files}, chars={chars}, lines={lines}",
+        "copy_failed_log": "Could not copy to clipboard: {error}",
+        "clipboard_copy_done_log": "Content copied to clipboard",
+
+        "export_success": "Export completed!\n{path}",
+        "copy_success": "Content copied to clipboard",
+
+        "structure_heading": "Project structure",
+        "project_structure": "PROJECT STRUCTURE:",
+        "no_selected_files": "[No selected files]",
+        "stats_heading": "Statistics:",
+        "files_count": "Files",
+        "chars_count": "Characters",
+        "lines_count": "Lines",
+        "tokens_count": "Tokens (approx.)",
+
+        "binary_file": "[Binary file]",
+        "preview_too_large": "[Preview disabled: file too large]",
+        "file_not_found": "[File not found]",
+        "size_label": "Size",
+
+        "file_header_plain": "===== File: {path} =====",
+        "tree_header_name": "Name",
+        "tree_header_size": "Size",
+        "tree_header_type": "Type",
+    }
+}
 
 DEFAULT_TEXT_EXTENSIONS = {
-    # Web / JS / TS
     '.py', '.pyw', '.js', '.jsx', '.ts', '.tsx', '.html', '.htm', '.css', '.scss', '.sass',
-
-    # C / C++ / C# / Java / Go / Rust / PHP / etc.
     '.java', '.c', '.cpp', '.cc', '.cxx', '.h', '.hpp', '.cs', '.go', '.rs', '.rb', '.php',
     '.swift', '.kt', '.kts', '.m', '.mm',
-
-    # Scripts / shell / automation
     '.sh', '.bash', '.bat', '.cmd', '.ps1', '.pl', '.pm', '.lua', '.sql', '.r', '.dart',
     '.nim', '.zig', '.odin', '.groovy', '.gradle',
-
-    # Docs / data / configs
     '.md', '.markdown', '.txt', '.json', '.xml', '.yaml', '.yml', '.toml',
     '.ini', '.cfg', '.conf', '.log', '.csv', '.tsv', '.rst', '.tex', '.bib', '.adoc',
-
-    # Assembly / hardware / low-level
     '.asm', '.s', '.inc', '.nasm', '.masm',
     '.v', '.sv', '.vh', '.vhd', '.vhdl',
     '.f', '.for', '.f90', '.f95', '.pas', '.pp', '.adb', '.ads',
-
-    # Build / infra / misc
     '.cmake', '.mk', '.mak', '.proto', '.graphql', '.gql', '.patch', '.diff', '.ld'
 }
 
@@ -66,25 +262,20 @@ LANG_MAP = {
     '.ts': 'typescript', '.tsx': 'tsx',
     '.html': 'html', '.htm': 'html',
     '.css': 'css', '.scss': 'scss', '.sass': 'sass',
-
     '.java': 'java', '.c': 'c', '.cpp': 'cpp', '.cc': 'cpp', '.cxx': 'cpp', '.h': 'c', '.hpp': 'cpp',
     '.cs': 'csharp', '.go': 'go', '.rs': 'rust', '.rb': 'ruby', '.php': 'php',
     '.swift': 'swift', '.kt': 'kotlin', '.kts': 'kotlin', '.m': 'objectivec', '.mm': 'objectivec',
-
     '.sh': 'bash', '.bash': 'bash', '.bat': 'bat', '.cmd': 'bat', '.ps1': 'powershell',
     '.pl': 'perl', '.pm': 'perl', '.lua': 'lua', '.sql': 'sql', '.r': 'r',
     '.dart': 'dart', '.nim': 'nim', '.zig': 'zig', '.odin': 'odin', '.groovy': 'groovy',
-
     '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.json': 'json', '.xml': 'xml',
     '.yaml': 'yaml', '.yml': 'yaml', '.toml': 'toml', '.ini': 'ini', '.cfg': 'ini', '.conf': 'ini',
     '.log': 'text', '.csv': 'csv', '.tsv': 'tsv', '.rst': 'restructuredtext', '.tex': 'tex', '.bib': 'bibtex',
     '.adoc': 'asciidoc',
-
     '.asm': 'asm', '.s': 'asm', '.inc': 'asm', '.nasm': 'asm', '.masm': 'asm',
     '.v': 'verilog', '.sv': 'systemverilog', '.vh': 'verilog', '.vhd': 'vhdl', '.vhdl': 'vhdl',
     '.f': 'fortran', '.for': 'fortran', '.f90': 'fortran', '.f95': 'fortran',
     '.pas': 'pascal', '.pp': 'pascal', '.adb': 'ada', '.ads': 'ada',
-
     '.cmake': 'cmake', '.mk': 'makefile', '.mak': 'makefile', '.proto': 'protobuf',
     '.graphql': 'graphql', '.gql': 'graphql', '.patch': 'diff', '.diff': 'diff'
 }
@@ -110,6 +301,16 @@ ROLE_KIND = int(Qt.ItemDataRole.UserRole)
 ROLE_BASE_NAME = ROLE_KIND + 1
 ROLE_PATH = ROLE_KIND + 2
 ROLE_REL_PATH = ROLE_KIND + 3
+
+
+def default_lang():
+    return "ru" if QLocale.system().name().lower().startswith("ru") else "en"
+
+
+def T(lang: str, key: str, **kwargs):
+    table = I18N.get(lang, I18N["en"])
+    text = table.get(key, I18N["en"].get(key, I18N["ru"].get(key, key)))
+    return text.format(**kwargs) if kwargs else text
 
 
 def _split_tokens(text: str):
@@ -148,13 +349,10 @@ def format_size(size: int) -> str:
 def get_token_encoder():
     if tiktoken is None:
         return None
-
-    for name in ("cl100k_base",):
-        try:
-            return tiktoken.get_encoding(name)
-        except Exception:
-            pass
-
+    try:
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        pass
     try:
         return tiktoken.encoding_for_model("gpt-4o-mini")
     except Exception:
@@ -172,22 +370,23 @@ class ExportFormatter:
         return LANG_MAP.get(p.suffix.lower(), p.suffix.lstrip('.').lower() or 'text')
 
     @staticmethod
-    def header(rel_path, fmt):
+    def header(rel_path, fmt, lang):
         rel_str = str(rel_path)
         if fmt == "markdown":
-            lang = ExportFormatter.language_for(rel_path)
-            return f"# {rel_str}\n\n```{lang}\n"
-        return f"===== Файл: {rel_str} =====\n"
+            code_lang = ExportFormatter.language_for(rel_path)
+            return f"# {rel_str}\n\n```{code_lang}\n"
+        return T(lang, "file_header_plain", path=rel_str) + "\n"
 
     @staticmethod
     def footer(fmt):
         return "\n```\n\n" if fmt == "markdown" else "\n\n"
 
     @staticmethod
-    def tree(selected_files, project_path, fmt):
+    def tree(selected_files, project_path, fmt, lang):
         root = Path(project_path).resolve()
         if not selected_files:
-            return "```text\n[Нет выбранных файлов]\n```" if fmt == "markdown" else "[Нет выбранных файлов]"
+            msg = T(lang, "no_selected_files")
+            return f"```text\n{msg}\n```" if fmt == "markdown" else msg
 
         lines = []
         tree = {}
@@ -219,10 +418,8 @@ class ExportFormatter:
     def detect_encoding_from_sample(sample: bytes):
         if not sample:
             return "utf-8"
-
         if b"\x00" in sample:
             return None
-
         if sample.startswith(codecs.BOM_UTF8):
             return "utf-8-sig"
         if sample.startswith(codecs.BOM_UTF16_LE) or sample.startswith(codecs.BOM_UTF16_BE):
@@ -238,18 +435,18 @@ class ExportFormatter:
         return "latin-1"
 
     @staticmethod
-    def iter_file_text(path: Path):
+    def iter_file_text(path: Path, lang: str):
         p = Path(path)
         try:
             with p.open("rb") as f:
                 sample = f.read(4096)
         except Exception:
-            yield "[Ошибка чтения файла]"
+            yield T(lang, "file_not_found")
             return
 
         enc = ExportFormatter.detect_encoding_from_sample(sample)
         if enc is None:
-            yield "[Бинарный файл]"
+            yield T(lang, "binary_file")
             return
 
         try:
@@ -268,40 +465,28 @@ class ExportFormatter:
                             break
                         yield chunk.decode("utf-8", errors="replace")
             except Exception:
-                yield "[Ошибка чтения файла]"
+                yield T(lang, "file_not_found")
 
     @staticmethod
-    def read_preview(path, max_bytes=MAX_PREVIEW_BYTES):
+    def read_preview(path, lang, max_bytes=MAX_PREVIEW_BYTES):
         p = Path(path)
-        try:
-            size = p.stat().st_size
-        except Exception:
-            size = None
-
         try:
             with p.open("rb") as f:
                 data = f.read(max_bytes)
         except Exception:
-            return "[Ошибка чтения файла]"
+            return T(lang, "file_not_found")
 
         enc = ExportFormatter.detect_encoding_from_sample(data)
         if enc is None:
-            return "[Бинарный файл]"
+            return T(lang, "binary_file")
 
         try:
-            text = data.decode(enc, errors="replace")
+            return data.decode(enc, errors="replace")
         except Exception:
-            text = data.decode("utf-8", errors="replace")
-
-        if size is not None and size > max_bytes:
-            return (
-                f"[Предпросмотр ограничен: {format_size(max_bytes)} из {format_size(size)}]\n\n"
-                f"{text}"
-            )
-        return text
+            return data.decode("utf-8", errors="replace")
 
     @staticmethod
-    def build_export(selected_files, project_path, export_format, include_tree, writer, progress_callback=None):
+    def build_export(selected_files, project_path, export_format, include_tree, writer, lang, progress_callback=None):
         root = Path(project_path).resolve()
         files = sorted({Path(f).resolve() for f in selected_files if Path(f).exists()})
 
@@ -327,10 +512,10 @@ class ExportFormatter:
 
         if include_tree:
             if export_format == "markdown":
-                write("## Структура проекта\n\n")
+                write(f"## {T(lang, 'structure_heading')}\n\n")
             else:
-                write("PROJECT STRUCTURE:\n")
-            write(ExportFormatter.tree(files, root, export_format))
+                write(T(lang, "project_structure") + "\n")
+            write(ExportFormatter.tree(files, root, export_format, lang))
             write("\n\n" + "=" * 60 + "\n\n")
 
         for index, f in enumerate(files, start=1):
@@ -339,13 +524,13 @@ class ExportFormatter:
             except Exception:
                 rel = f.name
 
-            write(ExportFormatter.header(rel, export_format))
+            write(ExportFormatter.header(rel, export_format, lang))
 
             file_chars = 0
             newline_count = 0
             last_char = ""
 
-            for chunk in ExportFormatter.iter_file_text(f):
+            for chunk in ExportFormatter.iter_file_text(f, lang):
                 write(chunk)
                 file_chars += len(chunk)
                 newline_count += chunk.count("\n")
@@ -365,11 +550,11 @@ class ExportFormatter:
             total_written_tokens = int(total_written_chars / 4)
 
         summary = (
-            f"\nСтатистика:\n"
-            f"Файлов: {len(files)}\n"
-            f"Символов: {total_content_chars}\n"
-            f"Строк: {total_content_lines}\n"
-            f"Токенов (прим.): ~{total_written_tokens}\n"
+            f"\n{T(lang, 'stats_heading')}\n"
+            f"{T(lang, 'files_count')}: {len(files)}\n"
+            f"{T(lang, 'chars_count')}: {total_content_chars}\n"
+            f"{T(lang, 'lines_count')}: {total_content_lines}\n"
+            f"{T(lang, 'tokens_count')}: ~{total_written_tokens}\n"
         )
         write("\n" + "=" * 60 + "\n")
         write(summary)
@@ -382,7 +567,7 @@ class ExportFormatter:
         }
 
     @staticmethod
-    def compose_text(selected_files, project_path, export_format, include_tree, progress_callback=None):
+    def compose_text(selected_files, project_path, export_format, include_tree, lang, progress_callback=None):
         parts = []
         stats = ExportFormatter.build_export(
             selected_files,
@@ -390,6 +575,7 @@ class ExportFormatter:
             export_format,
             include_tree,
             writer=parts.append,
+            lang=lang,
             progress_callback=progress_callback
         )
         return "".join(parts), stats
@@ -407,7 +593,7 @@ class WorkerSignals(QObject):
 
 # ------------------------ СКАНИРОВАНИЕ ------------------------
 class ScanWorker(QRunnable):
-    def __init__(self, project_path, extensions, ignored_dirs, include_hidden, recursive, max_size_mb):
+    def __init__(self, project_path, extensions, ignored_dirs, include_hidden, recursive, max_size_mb, lang):
         super().__init__()
         self.project_path = project_path
         self.extensions = normalize_extensions(extensions) or DEFAULT_TEXT_EXTENSIONS.copy()
@@ -415,6 +601,7 @@ class ScanWorker(QRunnable):
         self.include_hidden = include_hidden
         self.recursive = recursive
         self.max_size_mb = max_size_mb
+        self.lang = lang
         self.signals = WorkerSignals()
 
     def _match_file(self, p: Path):
@@ -451,7 +638,10 @@ class ScanWorker(QRunnable):
 
                         try:
                             if p.stat().st_size > max_bytes:
-                                self.signals.log.emit(f"Пропущен (размер): {p.relative_to(root_dir)}", "WARNING")
+                                self.signals.log.emit(
+                                    T(self.lang, "skipped_size", path=str(p.relative_to(root_dir))),
+                                    "WARNING"
+                                )
                                 continue
                         except Exception:
                             pass
@@ -472,7 +662,10 @@ class ScanWorker(QRunnable):
 
                     try:
                         if p.stat().st_size > max_bytes:
-                            self.signals.log.emit(f"Пропущен (размер): {p.name}", "WARNING")
+                            self.signals.log.emit(
+                                T(self.lang, "skipped_size", path=p.name),
+                                "WARNING"
+                            )
                             continue
                     except Exception:
                         pass
@@ -485,7 +678,7 @@ class ScanWorker(QRunnable):
             files = sorted(files)
             file_checked = {f: True for f in files}
             self.signals.tree_built.emit(files, file_checked, root_dir)
-            self.signals.log.emit(f"Найдено файлов: {len(files)}", "INFO")
+            self.signals.log.emit(T(self.lang, "found_files", count=len(files)), "INFO")
             self.signals.finished.emit()
 
         except Exception as e:
@@ -494,7 +687,7 @@ class ScanWorker(QRunnable):
 
 # ------------------------ ЭКСПОРТ В ФАЙЛ ------------------------
 class ExportWorker(QRunnable):
-    def __init__(self, selected_files, project_path, output_path, export_format, include_tree, copy_to_clipboard):
+    def __init__(self, selected_files, project_path, output_path, export_format, include_tree, copy_to_clipboard, lang):
         super().__init__()
         self.selected_files = selected_files
         self.project_path = project_path
@@ -502,6 +695,7 @@ class ExportWorker(QRunnable):
         self.export_format = export_format
         self.include_tree = include_tree
         self.copy_to_clipboard = copy_to_clipboard
+        self.lang = lang
         self.signals = WorkerSignals()
 
     @pyqtSlot()
@@ -517,11 +711,12 @@ class ExportWorker(QRunnable):
                     self.export_format,
                     self.include_tree,
                     writer=f.write,
+                    lang=self.lang,
                     progress_callback=lambda cur, total: self.signals.progress.emit(cur, total)
                 )
 
             self.signals.log.emit(
-                f"Экспорт завершён: файлов={stats['files']}, символов={stats['chars']}, строк={stats['lines']}",
+                T(self.lang, "export_done_log", files=stats["files"], chars=stats["chars"], lines=stats["lines"]),
                 "INFO"
             )
 
@@ -529,9 +724,9 @@ class ExportWorker(QRunnable):
                 try:
                     final_text = out_path.read_text(encoding="utf-8", errors="replace")
                     self.signals.clipboard_ready.emit(final_text)
-                    self.signals.log.emit("Содержимое скопировано в буфер", "INFO")
+                    self.signals.log.emit(T(self.lang, "clipboard_copy_done_log"), "INFO")
                 except Exception as e:
-                    self.signals.log.emit(f"Не удалось скопировать в буфер: {e}", "WARNING")
+                    self.signals.log.emit(T(self.lang, "copy_failed_log", error=str(e)), "WARNING")
 
             self.signals.finished.emit()
 
@@ -541,12 +736,13 @@ class ExportWorker(QRunnable):
 
 # ------------------------ КОПИРОВАНИЕ ТОЛЬКО В БУФЕР ------------------------
 class CopyOnlyWorker(QRunnable):
-    def __init__(self, selected_files, project_path, export_format, include_tree):
+    def __init__(self, selected_files, project_path, export_format, include_tree, lang):
         super().__init__()
         self.selected_files = selected_files
         self.project_path = project_path
         self.export_format = export_format
         self.include_tree = include_tree
+        self.lang = lang
         self.signals = WorkerSignals()
 
     @pyqtSlot()
@@ -557,12 +753,13 @@ class CopyOnlyWorker(QRunnable):
                 self.project_path,
                 self.export_format,
                 self.include_tree,
+                lang=self.lang,
                 progress_callback=lambda cur, total: self.signals.progress.emit(cur, total)
             )
 
             self.signals.clipboard_ready.emit(final_text)
             self.signals.log.emit(
-                f"Скопировано в буфер: файлов={stats['files']}, символов={stats['chars']}, строк={stats['lines']}",
+                T(self.lang, "copy_done_log", files=stats["files"], chars=stats["chars"], lines=stats["lines"]),
                 "INFO"
             )
             self.signals.finished.emit()
@@ -579,7 +776,6 @@ class ProjectTreeWidget(QTreeWidget):
         super().__init__(parent)
         self._bulk_update = False
 
-        self.setHeaderLabels(["Имя", "Размер", "Тип"])
         self.setIndentation(20)
         self.setAlternatingRowColors(True)
         self.setUniformRowHeights(True)
@@ -769,7 +965,12 @@ class ProjectTreeWidget(QTreeWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("✨ Project Code Exporter — AI-ready (PyQt6)")
+
+        self.lang = default_lang()
+        self._loading_settings = False
+        self._status_key = "ready_status"
+        self._status_args = {}
+
         self.setGeometry(100, 100, 1300, 850)
         self.setMinimumSize(1100, 700)
         self.setAcceptDrops(True)
@@ -797,8 +998,6 @@ class MainWindow(QMainWindow):
         self.saved_unchecked_paths = set()
         self.saved_expanded_paths = set()
 
-        self._loading_settings = False
-
         self.search_timer = QTimer()
         self.search_timer.setSingleShot(True)
         self.search_timer.timeout.connect(self.apply_filter_debounced)
@@ -806,232 +1005,52 @@ class MainWindow(QMainWindow):
         self.init_ui()
         self.load_settings()
 
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls and urls[0].isLocalFile():
-                if os.path.isdir(urls[0].toLocalFile()):
-                    event.acceptProposedAction()
-                    return
-        event.ignore()
+    # ------------------------ HELPERS ------------------------
+    def t(self, key, **kwargs):
+        return T(self.lang, key, **kwargs)
 
-    def dropEvent(self, event):
-        urls = event.mimeData().urls()
-        if urls:
-            folder = urls[0].toLocalFile()
-            if os.path.isdir(folder):
-                self.project_path_edit.setText(folder)
-                if not self.output_edit.text().strip():
-                    self.output_edit.setText(self._default_output_path())
-                self.scan_project()
-                self.append_log(f"Папка загружена перетаскиванием: {folder}", "INFO")
-                event.acceptProposedAction()
-            else:
-                event.ignore()
+    def set_status(self, key, **kwargs):
+        self._status_key = key
+        self._status_args = kwargs
+        self.status_label.setText(self.t(key, **kwargs))
 
-    def init_ui(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+    def refresh_status(self):
+        self.status_label.setText(self.t(self._status_key, **self._status_args))
 
-        # Верхняя панель
-        top = QHBoxLayout()
-        self.project_path_edit = QLineEdit()
-        self.project_path_edit.setPlaceholderText("Перетащите папку сюда или выберите обзором...")
-        top.addWidget(QLabel("Папка проекта:"))
-        top.addWidget(self.project_path_edit)
+    def _set_combo_by_data(self, combo: QComboBox, data):
+        idx = combo.findData(data)
+        if idx >= 0:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
 
-        self.browse_btn = QPushButton("Обзор")
-        self.browse_btn.clicked.connect(self.browse_project)
-        top.addWidget(self.browse_btn)
+    def _rebuild_language_combo(self):
+        current = self.lang_combo.currentData()
+        self.lang_combo.blockSignals(True)
+        self.lang_combo.clear()
+        self.lang_combo.addItem(self.t("lang_ru_name"), "ru")
+        self.lang_combo.addItem(self.t("lang_en_name"), "en")
+        idx = self.lang_combo.findData(current if current is not None else self.lang)
+        if idx < 0:
+            idx = self.lang_combo.findData(self.lang)
+        self.lang_combo.setCurrentIndex(max(idx, 0))
+        self.lang_combo.blockSignals(False)
 
-        self.scan_btn = QPushButton("Сканировать")
-        self.scan_btn.clicked.connect(self.scan_project)
-        top.addWidget(self.scan_btn)
+    def _rebuild_format_combo(self):
+        current = self.format_combo.currentData()
+        self.format_combo.blockSignals(True)
+        self.format_combo.clear()
+        self.format_combo.addItem(self.t("format_plain"), "plain")
+        self.format_combo.addItem(self.t("format_markdown"), "markdown")
+        idx = self.format_combo.findData(current if current is not None else "plain")
+        if idx < 0:
+            idx = self.format_combo.findData("plain")
+        self.format_combo.setCurrentIndex(max(idx, 0))
+        self.format_combo.blockSignals(False)
 
-        layout.addLayout(top)
-
-        # Фильтры
-        self.filter_group = QGroupBox("⚙️ Фильтры и настройки")
-        self.filter_group.setCheckable(True)
-        self.filter_group.setChecked(True)
-        self.filter_group.setStyleSheet(
-            "QGroupBox { font: bold 11pt; border: 1px solid #555; border-radius: 5px; margin-top: 10px; } "
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
-        )
-
-        filter_layout = QGridLayout(self.filter_group)
-
-        filter_layout.addWidget(QLabel("Расширения:"), 0, 0)
-        self.extensions_edit = QLineEdit(" ".join(sorted(DEFAULT_TEXT_EXTENSIONS)))
-        filter_layout.addWidget(self.extensions_edit, 0, 1)
-
-        filter_layout.addWidget(QLabel("Игнор. папки:"), 1, 0)
-        self.ignored_edit = QLineEdit(" ".join(sorted(DEFAULT_IGNORED_DIRS)))
-        filter_layout.addWidget(self.ignored_edit, 1, 1)
-
-        self.include_hidden = QCheckBox("Включать скрытые")
-        self.recursive = QCheckBox("Рекурсивно")
-        self.recursive.setChecked(True)
-        filter_layout.addWidget(self.include_hidden, 2, 0)
-        filter_layout.addWidget(self.recursive, 2, 1)
-
-        filter_layout.addWidget(QLabel("Макс. размер (МБ):"), 3, 0)
-        self.max_size_spin = QDoubleSpinBox()
-        self.max_size_spin.setRange(0.1, 1000)
-        self.max_size_spin.setValue(10.0)
-        filter_layout.addWidget(self.max_size_spin, 3, 1)
-
-        filter_layout.addWidget(QLabel("Поиск:"), 4, 0)
-        self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Часть имени файла или папки...")
-        self.search_edit.textChanged.connect(self.on_search_changed)
-        filter_layout.addWidget(self.search_edit, 4, 1)
-
-        self.auto_scan_check = QCheckBox("Автоскан последнего проекта")
-        filter_layout.addWidget(self.auto_scan_check, 5, 0, 1, 2)
-
-        layout.addWidget(self.filter_group)
-
-        # Сплиттер
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        # Левая панель
-        left_widget = QWidget()
-        left_layout = QVBoxLayout(left_widget)
-        left_layout.addWidget(QLabel("Файлы проекта (чекбокс — выбор, клик — предпросмотр)"))
-
-        self.tree_widget = ProjectTreeWidget()
-        self.tree_widget.fileSelectionChanged.connect(self.on_file_selection_changed)
-        self.tree_widget.currentItemChanged.connect(self.on_tree_current_item_changed)
-        left_layout.addWidget(self.tree_widget)
-
-        btn_layout = QHBoxLayout()
-        btn_select_all = QPushButton("✅ Выбрать всё")
-        btn_select_all.clicked.connect(self.select_all)
-        btn_deselect_all = QPushButton("❌ Снять всё")
-        btn_deselect_all.clicked.connect(self.deselect_all)
-        btn_expand_all = QPushButton("🔽 Развернуть всё")
-        btn_expand_all.clicked.connect(lambda: self.tree_widget.expandAll())
-        btn_layout.addWidget(btn_select_all)
-        btn_layout.addWidget(btn_deselect_all)
-        btn_layout.addWidget(btn_expand_all)
-        left_layout.addLayout(btn_layout)
-
-        splitter.addWidget(left_widget)
-
-        # Правая панель
-        right_widget = QWidget()
-        right_layout = QVBoxLayout(right_widget)
-        right_layout.addWidget(QLabel("Предпросмотр файла"))
-
-        self.preview_text = QPlainTextEdit()
-        self.preview_text.setReadOnly(True)
-        self.preview_text.setFont(QFont("Consolas", 10))
-        self.preview_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.preview_text.setStyleSheet("background-color: #1e1e1e; color: #d4d4d4; border: 1px solid #555;")
-        right_layout.addWidget(self.preview_text)
-
-        right_layout.addWidget(QLabel("Журнал событий"))
-        self.log_text = QPlainTextEdit()
-        self.log_text.setReadOnly(True)
-        self.log_text.setFont(QFont("Segoe UI", 9))
-        self.log_text.setStyleSheet("background-color: #1e1e1e; color: #cccccc; border: 1px solid #555;")
-        self.log_text.document().setMaximumBlockCount(2000)
-        right_layout.addWidget(self.log_text)
-
-        splitter.addWidget(right_widget)
-        splitter.setSizes([700, 500])
-        layout.addWidget(splitter)
-
-        # Нижняя панель
-        bottom = QHBoxLayout()
-        bottom.addWidget(QLabel("Выходной файл:"))
-
-        self.output_edit = QLineEdit()
-        bottom.addWidget(self.output_edit)
-
-        btn_out = QPushButton("📁")
-        btn_out.setFixedWidth(40)
-        btn_out.clicked.connect(self.browse_output)
-        bottom.addWidget(btn_out)
-
-        bottom.addWidget(QLabel("Формат:"))
-        self.format_combo = QComboBox()
-        self.format_combo.addItems(["plain", "markdown"])
-        self.format_combo.currentTextChanged.connect(self.on_format_changed)
-        bottom.addWidget(self.format_combo)
-
-        self.include_tree_check = QCheckBox("Дерево проекта")
-        self.include_tree_check.setChecked(True)
-        bottom.addWidget(self.include_tree_check)
-
-        self.copy_to_clipboard_check = QCheckBox("Копировать в буфер (при экспорте)")
-        bottom.addWidget(self.copy_to_clipboard_check)
-
-        self.copy_only_btn = QPushButton("📋 Копировать в буфер (без файла)")
-        self.copy_only_btn.setStyleSheet("background-color: #4c9aff; font: bold 11pt;")
-        self.copy_only_btn.clicked.connect(self.copy_only)
-        bottom.addWidget(self.copy_only_btn)
-
-        self.export_btn = QPushButton("✨ ЭКСПОРТ ✨")
-        self.export_btn.setStyleSheet("background-color: #2c7da0; font: bold 12pt;")
-        self.export_btn.clicked.connect(self.export_project)
-        bottom.addWidget(self.export_btn)
-
-        layout.addLayout(bottom)
-
-        # Статус
-        status_layout = QHBoxLayout()
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        status_layout.addWidget(self.progress_bar)
-
-        self.status_label = QLabel("Готов")
-        status_layout.addWidget(self.status_label)
-        layout.addLayout(status_layout)
-
-    # ------------------------ UI STATE ------------------------
-    def _set_indeterminate(self, label: str):
-        self.progress_bar.setRange(0, 0)
-        self.status_label.setText(label)
-
-    def _set_progress(self, label: str):
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.status_label.setText(label)
-
-    def _set_ready(self, label: str = "Готов"):
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.status_label.setText(label)
-
-    def _set_ui_locked(self, locked: bool):
-        widgets = [
-            self.project_path_edit,
-            self.browse_btn,
-            self.scan_btn,
-            self.tree_widget,
-            self.extensions_edit,
-            self.ignored_edit,
-            self.include_hidden,
-            self.recursive,
-            self.max_size_spin,
-            self.search_edit,
-            self.filter_group,
-            self.output_edit,
-            self.format_combo,
-            self.include_tree_check,
-            self.copy_to_clipboard_check,
-            self.copy_only_btn,
-            self.export_btn,
-            self.auto_scan_check,
-        ]
-        for w in widgets:
-            w.setEnabled(not locked)
+    def current_format(self):
+        data = self.format_combo.currentData()
+        return data if data in ("plain", "markdown") else "plain"
 
     def _track_worker(self, worker):
         self._workers.add(worker)
@@ -1053,9 +1072,12 @@ class MainWindow(QMainWindow):
         if total_size > LARGE_OPERATION_WARN_BYTES:
             reply = QMessageBox.question(
                 self,
-                "Большой проект",
-                f"Суммарный размер выбранных файлов: {total_size / (1024 * 1024):.1f} МБ.\n"
-                f"{operation_name} может быть медленным. Продолжить?",
+                self.t("large_project_title"),
+                self.t(
+                    "warning_large_text",
+                    size_mb=total_size / (1024 * 1024),
+                    op=operation_name
+                ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
             return reply == QMessageBox.StandardButton.Yes
@@ -1065,7 +1087,7 @@ class MainWindow(QMainWindow):
         project = self.project_path_edit.text().strip()
         if not project:
             return ""
-        ext = ".md" if self.format_combo.currentText() == "markdown" else ".txt"
+        ext = ".md" if self.current_format() == "markdown" else ".txt"
         return str(Path(project) / f"project_export{ext}")
 
     def _collect_tree_state(self):
@@ -1095,18 +1117,286 @@ class MainWindow(QMainWindow):
 
         def walk(item):
             path_str = str(item.data(0, ROLE_PATH) or "")
-            try:
-                current_path = Path(path_str).resolve() if path_str else None
-            except Exception:
-                current_path = None
-
-            if current_path is not None and current_path in self.saved_expanded_paths:
+            if path_str and path_str in self.saved_expanded_paths:
                 item.setExpanded(True)
-
             for i in range(item.childCount()):
                 walk(item.child(i))
 
         walk(root)
+
+    # ------------------------ LOCALIZATION ------------------------
+    def set_language(self, lang):
+        if lang not in I18N:
+            lang = default_lang()
+        self.lang = lang
+        self.retranslate_ui()
+
+    def retranslate_ui(self):
+        self.setWindowTitle(self.t("app_title"))
+
+        self.lbl_project_path.setText(self.t("project_folder_label"))
+        self.project_path_edit.setPlaceholderText(self.t("project_placeholder"))
+        self.browse_btn.setText(self.t("browse"))
+        self.scan_btn.setText(self.t("scan"))
+
+        self.filter_group.setTitle(self.t("filters_group"))
+        self.lbl_extensions.setText(self.t("extensions_label"))
+        self.lbl_ignored.setText(self.t("ignored_dirs_label"))
+        self.include_hidden.setText(self.t("include_hidden"))
+        self.recursive.setText(self.t("recursive"))
+        self.lbl_max_size.setText(self.t("max_size_mb_label"))
+        self.lbl_search.setText(self.t("search_label"))
+        self.search_edit.setPlaceholderText(self.t("search_placeholder"))
+        self.auto_scan_check.setText(self.t("auto_scan"))
+
+        self.lbl_files_caption.setText(self.t("files_caption"))
+        self.lbl_preview.setText(self.t("preview_caption"))
+        self.lbl_log.setText(self.t("log_caption"))
+
+        self.lbl_output.setText(self.t("output_file_label"))
+        self.lbl_format.setText(self.t("format_label"))
+        self.include_tree_check.setText(self.t("tree_project"))
+        self.copy_to_clipboard_check.setText(self.t("copy_to_clipboard"))
+        self.copy_only_btn.setText(self.t("copy_only"))
+        self.export_btn.setText(self.t("export"))
+
+        self.btn_select_all.setText(self.t("select_all"))
+        self.btn_deselect_all.setText(self.t("deselect_all"))
+        self.btn_expand_all.setText(self.t("expand_all"))
+
+        self.lbl_language.setText(self.t("language_label"))
+
+        self.tree_widget.setHeaderLabels([
+            self.t("tree_header_name"),
+            self.t("tree_header_size"),
+            self.t("tree_header_type")
+        ])
+
+        self._rebuild_language_combo()
+        self._rebuild_format_combo()
+        self.refresh_status()
+
+        if not self.output_edit.text().strip() and self.project_path_edit.text().strip():
+            self.output_edit.setText(self._default_output_path())
+
+    # ------------------------ UI ------------------------
+    def init_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
+
+        # Верхняя панель
+        top = QHBoxLayout()
+        self.lbl_project_path = QLabel()
+        top.addWidget(self.lbl_project_path)
+
+        self.project_path_edit = QLineEdit()
+        self.project_path_edit.setPlaceholderText(self.t("project_placeholder"))
+        top.addWidget(self.project_path_edit)
+
+        self.browse_btn = QPushButton()
+        self.browse_btn.clicked.connect(self.browse_project)
+        top.addWidget(self.browse_btn)
+
+        self.scan_btn = QPushButton()
+        self.scan_btn.clicked.connect(self.scan_project)
+        top.addWidget(self.scan_btn)
+
+        self.lbl_language = QLabel()
+        top.addWidget(self.lbl_language)
+
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem(self.t("lang_ru_name"), "ru")
+        self.lang_combo.addItem(self.t("lang_en_name"), "en")
+        self.lang_combo.currentIndexChanged.connect(self.on_language_changed)
+        top.addWidget(self.lang_combo)
+
+        layout.addLayout(top)
+
+        # Фильтры
+        self.filter_group = QGroupBox()
+        self.filter_group.setCheckable(True)
+        self.filter_group.setChecked(True)
+        self.filter_group.setStyleSheet(
+            "QGroupBox { font: bold 11pt; border: 1px solid #555; border-radius: 5px; margin-top: 10px; } "
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
+        )
+
+        filter_layout = QGridLayout(self.filter_group)
+
+        self.lbl_extensions = QLabel()
+        filter_layout.addWidget(self.lbl_extensions, 0, 0)
+        self.extensions_edit = QLineEdit(" ".join(sorted(DEFAULT_TEXT_EXTENSIONS)))
+        filter_layout.addWidget(self.extensions_edit, 0, 1)
+
+        self.lbl_ignored = QLabel()
+        filter_layout.addWidget(self.lbl_ignored, 1, 0)
+        self.ignored_edit = QLineEdit(" ".join(sorted(DEFAULT_IGNORED_DIRS)))
+        filter_layout.addWidget(self.ignored_edit, 1, 1)
+
+        self.include_hidden = QCheckBox()
+        self.recursive = QCheckBox()
+        self.recursive.setChecked(True)
+        filter_layout.addWidget(self.include_hidden, 2, 0)
+        filter_layout.addWidget(self.recursive, 2, 1)
+
+        self.lbl_max_size = QLabel()
+        filter_layout.addWidget(self.lbl_max_size, 3, 0)
+        self.max_size_spin = QDoubleSpinBox()
+        self.max_size_spin.setRange(0.1, 1000)
+        self.max_size_spin.setValue(10.0)
+        filter_layout.addWidget(self.max_size_spin, 3, 1)
+
+        self.lbl_search = QLabel()
+        filter_layout.addWidget(self.lbl_search, 4, 0)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(self.t("search_placeholder"))
+        self.search_edit.textChanged.connect(self.on_search_changed)
+        filter_layout.addWidget(self.search_edit, 4, 1)
+
+        self.auto_scan_check = QCheckBox()
+        filter_layout.addWidget(self.auto_scan_check, 5, 0, 1, 2)
+
+        layout.addWidget(self.filter_group)
+
+        # Сплиттер
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Левая панель
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+        self.lbl_files_caption = QLabel()
+        left_layout.addWidget(self.lbl_files_caption)
+
+        self.tree_widget = ProjectTreeWidget()
+        self.tree_widget.fileSelectionChanged.connect(self.on_file_selection_changed)
+        self.tree_widget.currentItemChanged.connect(self.on_tree_current_item_changed)
+        left_layout.addWidget(self.tree_widget)
+
+        btn_layout = QHBoxLayout()
+        self.btn_select_all = QPushButton()
+        self.btn_select_all.clicked.connect(self.select_all)
+        self.btn_deselect_all = QPushButton()
+        self.btn_deselect_all.clicked.connect(self.deselect_all)
+        self.btn_expand_all = QPushButton()
+        self.btn_expand_all.clicked.connect(lambda: self.tree_widget.expandAll())
+        btn_layout.addWidget(self.btn_select_all)
+        btn_layout.addWidget(self.btn_deselect_all)
+        btn_layout.addWidget(self.btn_expand_all)
+        left_layout.addLayout(btn_layout)
+
+        splitter.addWidget(left_widget)
+
+        # Правая панель
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        self.lbl_preview = QLabel()
+        right_layout.addWidget(self.lbl_preview)
+
+        self.preview_text = QPlainTextEdit()
+        self.preview_text.setReadOnly(True)
+        self.preview_text.setFont(QFont("Consolas", 10))
+        self.preview_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.preview_text.setStyleSheet("background-color: #1e1e1e; color: #d4d4d4; border: 1px solid #555;")
+        right_layout.addWidget(self.preview_text)
+
+        self.lbl_log = QLabel()
+        right_layout.addWidget(self.lbl_log)
+
+        self.log_text = QPlainTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setFont(QFont("Segoe UI", 9))
+        self.log_text.setStyleSheet("background-color: #1e1e1e; color: #cccccc; border: 1px solid #555;")
+        self.log_text.document().setMaximumBlockCount(2000)
+        right_layout.addWidget(self.log_text)
+
+        splitter.addWidget(right_widget)
+        splitter.setSizes([700, 500])
+        layout.addWidget(splitter)
+
+        # Нижняя панель
+        bottom = QHBoxLayout()
+        self.lbl_output = QLabel()
+        bottom.addWidget(self.lbl_output)
+
+        self.output_edit = QLineEdit()
+        bottom.addWidget(self.output_edit)
+
+        btn_out = QPushButton("📁")
+        btn_out.setFixedWidth(40)
+        btn_out.clicked.connect(self.browse_output)
+        bottom.addWidget(btn_out)
+
+        self.lbl_format = QLabel()
+        bottom.addWidget(self.lbl_format)
+
+        self.format_combo = QComboBox()
+        self.format_combo.addItem(self.t("format_plain"), "plain")
+        self.format_combo.addItem(self.t("format_markdown"), "markdown")
+        self.format_combo.currentIndexChanged.connect(self.on_format_changed)
+        bottom.addWidget(self.format_combo)
+
+        self.include_tree_check = QCheckBox()
+        self.include_tree_check.setChecked(True)
+        bottom.addWidget(self.include_tree_check)
+
+        self.copy_to_clipboard_check = QCheckBox()
+        bottom.addWidget(self.copy_to_clipboard_check)
+
+        self.copy_only_btn = QPushButton()
+        self.copy_only_btn.setStyleSheet("background-color: #4c9aff; font: bold 11pt;")
+        self.copy_only_btn.clicked.connect(self.copy_only)
+        bottom.addWidget(self.copy_only_btn)
+
+        self.export_btn = QPushButton()
+        self.export_btn.setStyleSheet("background-color: #2c7da0; font: bold 12pt;")
+        self.export_btn.clicked.connect(self.export_project)
+        bottom.addWidget(self.export_btn)
+
+        layout.addLayout(bottom)
+
+        # Статус
+        status_layout = QHBoxLayout()
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        status_layout.addWidget(self.progress_bar)
+
+        self.status_label = QLabel()
+        status_layout.addWidget(self.status_label)
+        layout.addLayout(status_layout)
+
+        self._set_combo_by_data(self.lang_combo, self.lang)
+        self._set_combo_by_data(self.format_combo, "plain")
+
+        self.retranslate_ui()
+        self.set_status("ready_status")
+
+    # ------------------------ EVENTS ------------------------
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            urls = event.mimeData().urls()
+            if urls and urls[0].isLocalFile():
+                if os.path.isdir(urls[0].toLocalFile()):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if urls:
+            folder = urls[0].toLocalFile()
+            if os.path.isdir(folder):
+                self.project_path_edit.setText(folder)
+                if not self.output_edit.text().strip():
+                    self.output_edit.setText(self._default_output_path())
+                self.scan_project()
+                self.append_log(self.t("folder_drop_log", folder=folder), "INFO")
+                event.acceptProposedAction()
+            else:
+                event.ignore()
 
     # ------------------------ SETTINGS ------------------------
     def _settings_bool(self, key, default=False):
@@ -1135,9 +1425,13 @@ class MainWindow(QMainWindow):
             if geom is not None:
                 self.restoreGeometry(geom)
 
+            saved_lang = self.settings.value("language", default_lang())
+            if saved_lang not in I18N:
+                saved_lang = default_lang()
+            self.lang = saved_lang
+
             self.project_path_edit.setText(self.settings.value("project_path", ""))
             self.output_edit.setText(self.settings.value("output_path", ""))
-            self.format_combo.setCurrentText(self.settings.value("format", "plain"))
 
             self.include_tree_check.setChecked(self._settings_bool("include_tree", True))
             self.copy_to_clipboard_check.setChecked(self._settings_bool("copy_to_clipboard", False))
@@ -1155,11 +1449,18 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 self.max_size_spin.setValue(10.0)
 
+            saved_format = self.settings.value("format", "plain")
+            if saved_format not in ("plain", "markdown"):
+                saved_format = "plain"
+
+            self._set_combo_by_data(self.lang_combo, self.lang)
+            self._set_combo_by_data(self.format_combo, saved_format)
+
             unchecked_paths = self._settings_list("unchecked_paths")
-            self.saved_unchecked_paths = {Path(p).resolve() for p in unchecked_paths}
+            self.saved_unchecked_paths = {str(Path(p).resolve()) for p in unchecked_paths}
 
             expanded_paths = self._settings_list("expanded_paths")
-            self.saved_expanded_paths = {Path(p).resolve() for p in expanded_paths}
+            self.saved_expanded_paths = {str(Path(p).resolve()) for p in expanded_paths}
 
             if not self.output_edit.text().strip() and self.project_path_edit.text().strip():
                 self.output_edit.setText(self._default_output_path())
@@ -1167,15 +1468,19 @@ class MainWindow(QMainWindow):
         finally:
             self._loading_settings = False
 
+        self.retranslate_ui()
+
         project = self.project_path_edit.text().strip()
         if self.auto_scan_check.isChecked() and project and Path(project).is_dir():
+            self.append_log(self.t("auto_scan_log"), "INFO")
             QTimer.singleShot(0, self.scan_project)
 
     def save_settings(self):
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("project_path", self.project_path_edit.text())
         self.settings.setValue("output_path", self.output_edit.text())
-        self.settings.setValue("format", self.format_combo.currentText())
+        self.settings.setValue("format", self.current_format())
+        self.settings.setValue("language", self.lang)
 
         self.settings.setValue("include_tree", self.include_tree_check.isChecked())
         self.settings.setValue("copy_to_clipboard", self.copy_to_clipboard_check.isChecked())
@@ -1201,7 +1506,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------ ДЕЙСТВИЯ ------------------------
     def browse_project(self):
-        folder = QFileDialog.getExistingDirectory(self, "Выбрать папку проекта")
+        folder = QFileDialog.getExistingDirectory(self, self.t("choose_folder"))
         if folder:
             self.project_path_edit.setText(folder)
             if not self.output_edit.text().strip():
@@ -1215,14 +1520,20 @@ class MainWindow(QMainWindow):
 
         f, _ = QFileDialog.getSaveFileName(
             self,
-            "Сохранить как...",
+            self.t("save_as"),
             init,
-            "Text/Markdown files (*.txt *.md);;All files (*)"
+            self.t("file_dialog_filter")
         )
         if f:
             self.output_edit.setText(f)
 
-    def on_format_changed(self, fmt):
+    def on_language_changed(self, index):
+        lang = self.lang_combo.currentData()
+        if lang in I18N and lang != self.lang:
+            self.lang = lang
+            self.retranslate_ui()
+
+    def on_format_changed(self, index):
         if self._loading_settings:
             return
 
@@ -1233,17 +1544,17 @@ class MainWindow(QMainWindow):
 
         p = Path(path)
         if not p.suffix or p.suffix.lower() in {".txt", ".md"}:
-            new_suffix = ".md" if fmt == "markdown" else ".txt"
+            new_suffix = ".md" if self.current_format() == "markdown" else ".txt"
             self.output_edit.setText(str(p.with_suffix(new_suffix)))
 
     def scan_project(self):
         project = self.project_path_edit.text().strip()
         if not project:
-            QMessageBox.warning(self, "Внимание", "Выберите папку проекта")
+            QMessageBox.warning(self, self.t("warning_title"), self.t("warn_choose_folder"))
             return
 
         if not Path(project).is_dir():
-            QMessageBox.warning(self, "Внимание", "Указанная папка не существует")
+            QMessageBox.warning(self, self.t("warning_title"), self.t("warn_dir_not_exists"))
             return
 
         if not self.output_edit.text().strip():
@@ -1253,9 +1564,8 @@ class MainWindow(QMainWindow):
         self.tree_widget.setUpdatesEnabled(False)
         self.tree_widget.clear()
         self.preview_text.clear()
-        self._set_indeterminate("Сканирование...")
-
-        self.append_log("Начато сканирование проекта", "INFO")
+        self.set_status("scan_started_status")
+        self.append_log(self.t("scan_started_log"), "INFO")
 
         worker = ScanWorker(
             project,
@@ -1263,7 +1573,8 @@ class MainWindow(QMainWindow):
             self.ignored_edit.text(),
             self.include_hidden.isChecked(),
             self.recursive.isChecked(),
-            self.max_size_spin.value()
+            self.max_size_spin.value(),
+            self.lang
         )
         self._track_worker(worker)
 
@@ -1286,9 +1597,10 @@ class MainWindow(QMainWindow):
 
             new_checked = {}
             for f in resolved_files:
+                f_str = str(f)
                 if f in old_checked:
                     checked = old_checked[f]
-                elif f in self.saved_unchecked_paths:
+                elif f_str in self.saved_unchecked_paths:
                     checked = False
                 else:
                     checked = file_checked.get(f, True) if isinstance(file_checked, dict) else True
@@ -1339,7 +1651,7 @@ class MainWindow(QMainWindow):
             root_item.setExpanded(True)
             self._restore_expanded_state()
 
-            self._set_ready(f"Найдено файлов: {len(resolved_files)}")
+            self.set_status("scan_done_status", count=len(resolved_files))
             self._set_ui_locked(False)
 
             self.apply_filter_debounced()
@@ -1397,7 +1709,7 @@ class MainWindow(QMainWindow):
 
     def show_preview(self, path):
         if not Path(path).exists():
-            self.preview_text.setPlainText("[Файл не найден]")
+            self.preview_text.setPlainText(self.t("file_not_found"))
             return
 
         try:
@@ -1407,13 +1719,13 @@ class MainWindow(QMainWindow):
 
         if size is not None and size > MAX_PREVIEW_BYTES:
             self.preview_text.setPlainText(
-                f"[Предпросмотр отключён: файл слишком большой]\n"
-                f"Путь: {path}\n"
-                f"Размер: {format_size(size)}"
+                f"{self.t('preview_too_large')}\n"
+                f"{path}\n"
+                f"{self.t('size_label')}: {format_size(size)}"
             )
             return
 
-        content = ExportFormatter.read_preview(path, MAX_PREVIEW_BYTES)
+        content = ExportFormatter.read_preview(path, self.lang, MAX_PREVIEW_BYTES)
         self.preview_text.setPlainText(content)
 
     def on_file_selection_changed(self, file_path_str, checked):
@@ -1459,13 +1771,38 @@ class MainWindow(QMainWindow):
 
         p = Path(out)
         if not p.suffix:
-            p = p.with_suffix(".md" if self.format_combo.currentText() == "markdown" else ".txt")
+            p = p.with_suffix(".md" if self.current_format() == "markdown" else ".txt")
         return str(p)
+
+    def _set_ui_locked(self, locked: bool):
+        widgets = [
+            self.project_path_edit,
+            self.browse_btn,
+            self.scan_btn,
+            self.tree_widget,
+            self.extensions_edit,
+            self.ignored_edit,
+            self.include_hidden,
+            self.recursive,
+            self.max_size_spin,
+            self.search_edit,
+            self.filter_group,
+            self.output_edit,
+            self.format_combo,
+            self.include_tree_check,
+            self.copy_to_clipboard_check,
+            self.copy_only_btn,
+            self.export_btn,
+            self.auto_scan_check,
+            self.lang_combo,
+        ]
+        for w in widgets:
+            w.setEnabled(not locked)
 
     def export_project(self):
         selected = self._get_selected_files()
         if not selected:
-            QMessageBox.warning(self, "Внимание", "Не выбран ни один файл")
+            QMessageBox.warning(self, self.t("warning_title"), self.t("warn_no_file_selected"))
             return
 
         out = self._ensure_output_path(self.output_edit.text())
@@ -1474,22 +1811,23 @@ class MainWindow(QMainWindow):
             self.output_edit.setText(out)
 
         if not out:
-            QMessageBox.warning(self, "Внимание", "Укажите выходной файл")
+            QMessageBox.warning(self, self.t("warning_title"), self.t("warn_set_output"))
             return
 
-        if not self._confirm_large_operation(selected, "Экспорт"):
+        if not self._confirm_large_operation(selected, self.t("op_export")):
             return
 
         self._set_ui_locked(True)
-        self._set_progress("Экспорт...")
+        self.set_status("export_status")
 
         worker = ExportWorker(
             selected,
             self.project_path_edit.text().strip(),
             out,
-            self.format_combo.currentText(),
+            self.current_format(),
             self.include_tree_check.isChecked(),
-            self.copy_to_clipboard_check.isChecked()
+            self.copy_to_clipboard_check.isChecked(),
+            self.lang
         )
         self._track_worker(worker)
 
@@ -1506,20 +1844,21 @@ class MainWindow(QMainWindow):
     def copy_only(self):
         selected = self._get_selected_files()
         if not selected:
-            QMessageBox.warning(self, "Внимание", "Не выбран ни один файл")
+            QMessageBox.warning(self, self.t("warning_title"), self.t("warn_no_file_selected"))
             return
 
-        if not self._confirm_large_operation(selected, "Копирование в буфер"):
+        if not self._confirm_large_operation(selected, self.t("op_copy")):
             return
 
         self._set_ui_locked(True)
-        self._set_progress("Копирование в буфер...")
+        self.set_status("copy_status")
 
         worker = CopyOnlyWorker(
             selected,
             self.project_path_edit.text().strip(),
-            self.format_combo.currentText(),
-            self.include_tree_check.isChecked()
+            self.current_format(),
+            self.include_tree_check.isChecked(),
+            self.lang
         )
         self._track_worker(worker)
 
@@ -1534,14 +1873,14 @@ class MainWindow(QMainWindow):
         self.threadpool.start(worker)
 
     def copy_finished(self):
-        self._set_ready("Готово (скопировано в буфер)")
+        self.set_status("copy_finished_status")
         self._set_ui_locked(False)
-        QMessageBox.information(self, "Успех", "Содержимое скопировано в буфер обмена")
+        QMessageBox.information(self, self.t("success_title"), self.t("copy_success"))
 
     def export_finished(self, path):
-        self._set_ready("Экспорт завершён")
+        self.set_status("export_finished_status")
         self._set_ui_locked(False)
-        QMessageBox.information(self, "Готово", f"Экспорт завершён!\n{path}")
+        QMessageBox.information(self, self.t("success_title"), self.t("export_success", path=path))
 
     def append_log(self, msg, level="INFO"):
         timestamp = time.strftime("%H:%M:%S")
@@ -1550,9 +1889,9 @@ class MainWindow(QMainWindow):
     def on_error(self, err_msg):
         self.tree_widget.setUpdatesEnabled(True)
         self.tree_widget.setEnabled(True)
-        self._set_ready("Ошибка")
+        self.set_status("error_status")
         self._set_ui_locked(False)
-        QMessageBox.critical(self, "Ошибка", err_msg)
+        QMessageBox.critical(self, self.t("error_title"), err_msg)
 
 
 def main():
