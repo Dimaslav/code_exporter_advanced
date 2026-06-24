@@ -1,15 +1,29 @@
+import codecs
 import os
 import sys
 import time
 import re
 from pathlib import Path
+from typing import Optional
 
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
 
+try:
+    import tiktoken
+except ImportError:
+    tiktoken = None
+
 
 # ------------------------ НАСТРОЙКИ ------------------------
+APP_ORG = "ProjectCodeExporter"
+APP_NAME = "ProjectCodeExporter"
+
+MAX_PREVIEW_BYTES = 1024 * 1024          # 1 MB
+LARGE_OPERATION_WARN_BYTES = 20 * 1024 * 1024  # 20 MB
+
+
 DEFAULT_TEXT_EXTENSIONS = {
     # Web / JS / TS
     '.py', '.pyw', '.js', '.jsx', '.ts', '.tsx', '.html', '.htm', '.css', '.scss', '.sass',
@@ -32,10 +46,9 @@ DEFAULT_TEXT_EXTENSIONS = {
     '.f', '.for', '.f90', '.f95', '.pas', '.pp', '.adb', '.ads',
 
     # Build / infra / misc
-    '.cmake', '.mk', '.mak', '.proto', '.graphql', '.gql', '.patch', '.diff'
+    '.cmake', '.mk', '.mak', '.proto', '.graphql', '.gql', '.patch', '.diff', '.ld'
 }
 
-# Файлы без расширения или "особые" имена
 DEFAULT_TEXT_FILENAMES = {
     'makefile', 'gnumakefile', 'dockerfile', 'jenkinsfile',
     'cmakelists.txt', 'readme', 'license', 'changelog', 'contributors',
@@ -93,6 +106,11 @@ SPECIAL_NAME_LANGS = {
     '.env.example': 'env'
 }
 
+ROLE_KIND = int(Qt.ItemDataRole.UserRole)
+ROLE_BASE_NAME = ROLE_KIND + 1
+ROLE_PATH = ROLE_KIND + 2
+ROLE_REL_PATH = ROLE_KIND + 3
+
 
 def _split_tokens(text: str):
     return [t for t in re.split(r"[,\s;]+", (text or "").strip()) if t]
@@ -119,21 +137,47 @@ def normalize_names(text: str):
     return {t.strip().lower() for t in _split_tokens(text) if t.strip()}
 
 
+def format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def get_token_encoder():
+    if tiktoken is None:
+        return None
+
+    for name in ("cl100k_base",):
+        try:
+            return tiktoken.get_encoding(name)
+        except Exception:
+            pass
+
+    try:
+        return tiktoken.encoding_for_model("gpt-4o-mini")
+    except Exception:
+        return None
+
+
 # ------------------------ ФОРМАТТЕР ------------------------
 class ExportFormatter:
     @staticmethod
     def language_for(path: Path):
-        name = path.name.lower()
+        p = Path(path)
+        name = p.name.lower()
         if name in SPECIAL_NAME_LANGS:
             return SPECIAL_NAME_LANGS[name]
-        return LANG_MAP.get(path.suffix.lower(), path.suffix.lstrip('.').lower() or 'text')
+        return LANG_MAP.get(p.suffix.lower(), p.suffix.lstrip('.').lower() or 'text')
 
     @staticmethod
     def header(rel_path, fmt):
+        rel_str = str(rel_path)
         if fmt == "markdown":
             lang = ExportFormatter.language_for(rel_path)
-            return f"# {rel_path}\n\n```{lang}\n"
-        return f"===== Файл: {rel_path} =====\n"
+            return f"# {rel_str}\n\n```{lang}\n"
+        return f"===== Файл: {rel_str} =====\n"
 
     @staticmethod
     def footer(fmt):
@@ -172,70 +216,183 @@ class ExportFormatter:
         return f"```text\n{tree_str}\n```" if fmt == "markdown" else tree_str
 
     @staticmethod
-    def read_file(path):
-        p = Path(path)
-        for enc in ("utf-8-sig", "utf-8", "cp1251", "cp866"):
+    def detect_encoding_from_sample(sample: bytes):
+        if not sample:
+            return "utf-8"
+
+        if b"\x00" in sample:
+            return None
+
+        if sample.startswith(codecs.BOM_UTF8):
+            return "utf-8-sig"
+        if sample.startswith(codecs.BOM_UTF16_LE) or sample.startswith(codecs.BOM_UTF16_BE):
+            return "utf-16"
+
+        for enc in ("utf-8", "cp1251", "cp866"):
             try:
-                return p.read_text(encoding=enc)
+                sample.decode(enc)
+                return enc
             except UnicodeDecodeError:
                 continue
-            except Exception:
-                continue
+
+        return "latin-1"
+
+    @staticmethod
+    def iter_file_text(path: Path):
+        p = Path(path)
         try:
-            return p.read_text(encoding="utf-8", errors="replace")
+            with p.open("rb") as f:
+                sample = f.read(4096)
+        except Exception:
+            yield "[Ошибка чтения файла]"
+            return
+
+        enc = ExportFormatter.detect_encoding_from_sample(sample)
+        if enc is None:
+            yield "[Бинарный файл]"
+            return
+
+        try:
+            with p.open("r", encoding=enc, errors="replace") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+        except Exception:
+            try:
+                with p.open("rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        yield chunk.decode("utf-8", errors="replace")
+            except Exception:
+                yield "[Ошибка чтения файла]"
+
+    @staticmethod
+    def read_preview(path, max_bytes=MAX_PREVIEW_BYTES):
+        p = Path(path)
+        try:
+            size = p.stat().st_size
+        except Exception:
+            size = None
+
+        try:
+            with p.open("rb") as f:
+                data = f.read(max_bytes)
         except Exception:
             return "[Ошибка чтения файла]"
 
-    @staticmethod
-    def compose(selected_files, project_path, export_format, include_tree):
-        root = Path(project_path).resolve()
-        files = sorted({Path(f).resolve() for f in selected_files})
+        enc = ExportFormatter.detect_encoding_from_sample(data)
+        if enc is None:
+            return "[Бинарный файл]"
 
-        total_chars = 0
-        total_lines = 0
-        parts = []
+        try:
+            text = data.decode(enc, errors="replace")
+        except Exception:
+            text = data.decode("utf-8", errors="replace")
+
+        if size is not None and size > max_bytes:
+            return (
+                f"[Предпросмотр ограничен: {format_size(max_bytes)} из {format_size(size)}]\n\n"
+                f"{text}"
+            )
+        return text
+
+    @staticmethod
+    def build_export(selected_files, project_path, export_format, include_tree, writer, progress_callback=None):
+        root = Path(project_path).resolve()
+        files = sorted({Path(f).resolve() for f in selected_files if Path(f).exists()})
+
+        total_content_chars = 0
+        total_content_lines = 0
+        total_written_chars = 0
+        total_written_tokens = 0
+        total_files = len(files)
+
+        encoder = get_token_encoder()
+
+        def write(text: str):
+            nonlocal total_written_chars, total_written_tokens
+            if not text:
+                return
+            writer(text)
+            total_written_chars += len(text)
+            if encoder is not None:
+                try:
+                    total_written_tokens += len(encoder.encode(text))
+                except Exception:
+                    pass
 
         if include_tree:
             if export_format == "markdown":
-                parts.append("## Структура проекта\n\n")
+                write("## Структура проекта\n\n")
             else:
-                parts.append("PROJECT STRUCTURE:\n")
-            parts.append(ExportFormatter.tree(files, root, export_format))
-            parts.append("\n\n" + "=" * 60 + "\n\n")
+                write("PROJECT STRUCTURE:\n")
+            write(ExportFormatter.tree(files, root, export_format))
+            write("\n\n" + "=" * 60 + "\n\n")
 
-        for idx, f in enumerate(files):
+        for index, f in enumerate(files, start=1):
             try:
                 rel = f.relative_to(root)
             except Exception:
                 rel = f.name
 
-            parts.append(ExportFormatter.header(rel, export_format))
-            content = ExportFormatter.read_file(f)
-            parts.append(content)
-            parts.append(ExportFormatter.footer(export_format))
+            write(ExportFormatter.header(rel, export_format))
 
-            total_chars += len(content)
-            total_lines += content.count('\n') + (1 if content else 0)
+            file_chars = 0
+            newline_count = 0
+            last_char = ""
 
-        tokens = int(total_chars / 4)
+            for chunk in ExportFormatter.iter_file_text(f):
+                write(chunk)
+                file_chars += len(chunk)
+                newline_count += chunk.count("\n")
+                if chunk:
+                    last_char = chunk[-1]
+
+            write(ExportFormatter.footer(export_format))
+
+            total_content_chars += file_chars
+            if file_chars > 0:
+                total_content_lines += newline_count + (0 if last_char == "\n" else 1)
+
+            if progress_callback and total_files:
+                progress_callback(index, total_files)
+
+        if encoder is None:
+            total_written_tokens = int(total_written_chars / 4)
+
         summary = (
             f"\nСтатистика:\n"
             f"Файлов: {len(files)}\n"
-            f"Символов: {total_chars}\n"
-            f"Строк: {total_lines}\n"
-            f"Токенов (прим.): ~{tokens}\n"
+            f"Символов: {total_content_chars}\n"
+            f"Строк: {total_content_lines}\n"
+            f"Токенов (прим.): ~{total_written_tokens}\n"
         )
-        parts.append("\n" + "=" * 60 + "\n")
-        parts.append(summary)
+        write("\n" + "=" * 60 + "\n")
+        write(summary)
 
-        final_text = "".join(parts)
-        stats = {
+        return {
             "files": len(files),
-            "chars": total_chars,
-            "lines": total_lines,
-            "tokens": tokens
+            "chars": total_content_chars,
+            "lines": total_content_lines,
+            "tokens": total_written_tokens
         }
-        return final_text, stats
+
+    @staticmethod
+    def compose_text(selected_files, project_path, export_format, include_tree, progress_callback=None):
+        parts = []
+        stats = ExportFormatter.build_export(
+            selected_files,
+            project_path,
+            export_format,
+            include_tree,
+            writer=parts.append,
+            progress_callback=progress_callback
+        )
+        return "".join(parts), stats
 
 
 # ------------------------ СИГНАЛЫ ------------------------
@@ -244,7 +401,7 @@ class WorkerSignals(QObject):
     error = pyqtSignal(str)
     progress = pyqtSignal(int, int)
     log = pyqtSignal(str, str)
-    tree_built = pyqtSignal(object, object)
+    tree_built = pyqtSignal(object, object, object)
     clipboard_ready = pyqtSignal(str)
 
 
@@ -275,9 +432,12 @@ class ScanWorker(QRunnable):
             files = []
 
             if self.recursive:
-                for dirpath, dirnames, filenames in os.walk(root_dir):
+                for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
                     if not self.include_hidden:
-                        dirnames[:] = [d for d in dirnames if not d.startswith('.') and d.lower() not in self.ignored_dirs]
+                        dirnames[:] = [
+                            d for d in dirnames
+                            if not d.startswith('.') and d.lower() not in self.ignored_dirs
+                        ]
                     else:
                         dirnames[:] = [d for d in dirnames if d.lower() not in self.ignored_dirs]
 
@@ -296,7 +456,10 @@ class ScanWorker(QRunnable):
                         except Exception:
                             pass
 
-                        files.append(p)
+                        try:
+                            files.append(p.resolve())
+                        except Exception:
+                            files.append(p)
 
             else:
                 for p in root_dir.iterdir():
@@ -314,11 +477,14 @@ class ScanWorker(QRunnable):
                     except Exception:
                         pass
 
-                    files.append(p)
+                    try:
+                        files.append(p.resolve())
+                    except Exception:
+                        files.append(p)
 
-            files.sort()
+            files = sorted(files)
             file_checked = {f: True for f in files}
-            self.signals.tree_built.emit(files, file_checked)
+            self.signals.tree_built.emit(files, file_checked, root_dir)
             self.signals.log.emit(f"Найдено файлов: {len(files)}", "INFO")
             self.signals.finished.emit()
 
@@ -341,18 +507,18 @@ class ExportWorker(QRunnable):
     @pyqtSlot()
     def run(self):
         try:
-            final_text, stats = ExportFormatter.compose(
-                self.selected_files,
-                self.project_path,
-                self.export_format,
-                self.include_tree
-            )
-
             out_path = Path(self.output_path)
             out_path.parent.mkdir(parents=True, exist_ok=True)
 
-            with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
-                f.write(final_text)
+            with open(out_path, "w", encoding="utf-8", newline="\n") as f:
+                stats = ExportFormatter.build_export(
+                    self.selected_files,
+                    self.project_path,
+                    self.export_format,
+                    self.include_tree,
+                    writer=f.write,
+                    progress_callback=lambda cur, total: self.signals.progress.emit(cur, total)
+                )
 
             self.signals.log.emit(
                 f"Экспорт завершён: файлов={stats['files']}, символов={stats['chars']}, строк={stats['lines']}",
@@ -360,8 +526,12 @@ class ExportWorker(QRunnable):
             )
 
             if self.copy_to_clipboard:
-                self.signals.clipboard_ready.emit(final_text)
-                self.signals.log.emit("Содержимое скопировано в буфер", "INFO")
+                try:
+                    final_text = out_path.read_text(encoding="utf-8", errors="replace")
+                    self.signals.clipboard_ready.emit(final_text)
+                    self.signals.log.emit("Содержимое скопировано в буфер", "INFO")
+                except Exception as e:
+                    self.signals.log.emit(f"Не удалось скопировать в буфер: {e}", "WARNING")
 
             self.signals.finished.emit()
 
@@ -382,11 +552,12 @@ class CopyOnlyWorker(QRunnable):
     @pyqtSlot()
     def run(self):
         try:
-            final_text, stats = ExportFormatter.compose(
+            final_text, stats = ExportFormatter.compose_text(
                 self.selected_files,
                 self.project_path,
                 self.export_format,
-                self.include_tree
+                self.include_tree,
+                progress_callback=lambda cur, total: self.signals.progress.emit(cur, total)
             )
 
             self.signals.clipboard_ready.emit(final_text)
@@ -400,16 +571,21 @@ class CopyOnlyWorker(QRunnable):
             self.signals.error.emit(str(e))
 
 
-# ------------------------ ДЕРЕВО С "ЧЕКБОКСАМИ" ------------------------
-class ModernTreeWidget(QTreeWidget):
+# ------------------------ ДЕРЕВО С ЧЕКБОКСАМИ ------------------------
+class ProjectTreeWidget(QTreeWidget):
     fileSelectionChanged = pyqtSignal(str, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._bulk_update = False
+
         self.setHeaderLabels(["Имя", "Размер", "Тип"])
         self.setIndentation(20)
         self.setAlternatingRowColors(True)
         self.setUniformRowHeights(True)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+
         self.setStyleSheet("""
             QTreeWidget {
                 background-color: #2b2b2b;
@@ -435,59 +611,158 @@ class ModernTreeWidget(QTreeWidget):
                 font: bold 10pt "Segoe UI";
             }
         """)
-        self.itemClicked.connect(self.on_item_clicked)
 
-    def on_item_clicked(self, item, column):
-        if column == 0:
-            self.toggle_check(item)
+        self.itemChanged.connect(self._on_item_changed)
 
-    def toggle_check(self, item):
-        current = bool(item.data(0, Qt.ItemDataRole.UserRole))
-        new_state = not current
-        item.setData(0, Qt.ItemDataRole.UserRole, new_state)
+    def add_root(self, name, path):
+        item = QTreeWidgetItem(self)
+        item.setText(0, f"📁 {name}")
+        item.setFirstColumnSpanned(True)
+        item.setExpanded(True)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        item.setData(0, ROLE_KIND, "root")
+        item.setData(0, ROLE_BASE_NAME, name)
+        item.setData(0, ROLE_PATH, str(path))
+        item.setData(0, ROLE_REL_PATH, "")
+        item.setToolTip(0, str(path))
+        font = item.font(0)
+        font.setBold(True)
+        item.setFont(0, font)
+        return item
 
-        if item.childCount() == 0:
-            self._update_display(item, new_state)
-            f_str = item.data(0, Qt.ItemDataRole.UserRole + 2)
-            if f_str:
-                self.fileSelectionChanged.emit(f_str, new_state)
-        else:
-            self._set_children_check(item, new_state)
-            self._update_display(item, new_state)
-
-    def _update_display(self, item, checked):
-        base_name = item.data(0, Qt.ItemDataRole.UserRole + 1)
-        if base_name is None:
-            base_name = item.text(0).replace("📁 ", "").replace("☑ ", "").replace("☐ ", "").strip()
-
-        check = "☑" if checked else "☐"
-        if item.childCount() > 0:
-            item.setText(0, f"📁 {check} {base_name}")
-        else:
-            item.setText(0, f"{check} {base_name}")
-
-    def _set_children_check(self, parent, checked):
-        for i in range(parent.childCount()):
-            child = parent.child(i)
-            child.setData(0, Qt.ItemDataRole.UserRole, checked)
-            self._update_display(child, checked)
-
-            if child.childCount() == 0:
-                f_str = child.data(0, Qt.ItemDataRole.UserRole + 2)
-                if f_str:
-                    self.fileSelectionChanged.emit(f_str, checked)
-            else:
-                self._set_children_check(child, checked)
-
-    def add_file(self, parent_item, name, size_str, ext, file_path, checked=True):
+    def add_folder(self, parent_item, name, path, rel_path="", checked=True):
         item = QTreeWidgetItem(parent_item)
-        item.setData(0, Qt.ItemDataRole.UserRole, checked)
-        item.setData(0, Qt.ItemDataRole.UserRole + 1, name)
-        item.setData(0, Qt.ItemDataRole.UserRole + 2, str(file_path))
-        self._update_display(item, checked)
+        item.setText(0, f"📁 {name}")
+        item.setFlags(
+            item.flags()
+            | Qt.ItemFlag.ItemIsUserCheckable
+            | Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+        )
+        item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        item.setData(0, ROLE_KIND, "dir")
+        item.setData(0, ROLE_BASE_NAME, name)
+        item.setData(0, ROLE_PATH, str(path))
+        item.setData(0, ROLE_REL_PATH, str(rel_path))
+        item.setToolTip(0, str(path))
+        return item
+
+    def add_file(self, parent_item, name, size_str, ext, file_path, rel_path="", checked=True):
+        item = QTreeWidgetItem(parent_item)
+        item.setText(0, name)
         item.setText(1, size_str)
         item.setText(2, ext)
+        item.setFlags(
+            item.flags()
+            | Qt.ItemFlag.ItemIsUserCheckable
+            | Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+        )
+        item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        item.setData(0, ROLE_KIND, "file")
+        item.setData(0, ROLE_BASE_NAME, name)
+        item.setData(0, ROLE_PATH, str(file_path))
+        item.setData(0, ROLE_REL_PATH, str(rel_path))
+        item.setToolTip(0, str(file_path))
         return item
+
+    def _on_item_changed(self, item, column):
+        if self._bulk_update or column != 0:
+            return
+
+        if not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+
+        state = item.checkState(0)
+
+        self._bulk_update = True
+        try:
+            with QSignalBlocker(self):
+                if item.childCount() > 0 and state in (Qt.CheckState.Checked, Qt.CheckState.Unchecked):
+                    self._set_descendants_state(item, state)
+
+                self._update_ancestor_states(item.parent())
+        finally:
+            self._bulk_update = False
+
+        if item.childCount() == 0:
+            f_str = item.data(0, ROLE_PATH)
+            if f_str:
+                self.fileSelectionChanged.emit(f_str, state == Qt.CheckState.Checked)
+        else:
+            self._emit_leaf_states(item)
+
+    def _set_descendants_state(self, item, state):
+        if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            item.setCheckState(0, state)
+
+        for i in range(item.childCount()):
+            child = item.child(i)
+            self._set_descendants_state(child, state)
+
+    def _update_ancestor_states(self, item):
+        while item is not None:
+            if item.childCount() == 0:
+                item = item.parent()
+                continue
+
+            states = [item.child(i).checkState(0) for i in range(item.childCount())]
+
+            if all(s == Qt.CheckState.Checked for s in states):
+                new_state = Qt.CheckState.Checked
+            elif all(s == Qt.CheckState.Unchecked for s in states):
+                new_state = Qt.CheckState.Unchecked
+            else:
+                new_state = Qt.CheckState.PartiallyChecked
+
+            if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+                item.setCheckState(0, new_state)
+
+            item = item.parent()
+
+    def _emit_leaf_states(self, item):
+        if item.childCount() == 0:
+            f_str = item.data(0, ROLE_PATH)
+            if f_str:
+                self.fileSelectionChanged.emit(
+                    f_str,
+                    item.checkState(0) == Qt.CheckState.Checked
+                )
+            return
+
+        for i in range(item.childCount()):
+            self._emit_leaf_states(item.child(i))
+
+    def set_subtree_checked(self, item, checked):
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+
+        self._bulk_update = True
+        try:
+            with QSignalBlocker(self):
+                self._set_descendants_state(item, state)
+                self._update_ancestor_states(item.parent())
+        finally:
+            self._bulk_update = False
+
+        self._emit_leaf_states(item)
+
+    def recalculate_branch_states(self, item):
+        if item.childCount() == 0:
+            return item.checkState(0)
+
+        child_states = [self.recalculate_branch_states(item.child(i)) for i in range(item.childCount())]
+
+        if all(s == Qt.CheckState.Checked for s in child_states):
+            state = Qt.CheckState.Checked
+        elif all(s == Qt.CheckState.Unchecked for s in child_states):
+            state = Qt.CheckState.Unchecked
+        else:
+            state = Qt.CheckState.PartiallyChecked
+
+        if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            item.setCheckState(0, state)
+
+        return state
 
 
 # ------------------------ ГЛАВНОЕ ОКНО ------------------------
@@ -513,15 +788,23 @@ class MainWindow(QMainWindow):
         palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
         QApplication.setPalette(palette)
 
+        self.settings = QSettings(APP_ORG, APP_NAME)
         self.threadpool = QThreadPool()
+        self._workers = set()
+
         self.all_files = []
         self.file_checked = {}
+        self.saved_unchecked_paths = set()
+        self.saved_expanded_paths = set()
+
+        self._loading_settings = False
 
         self.search_timer = QTimer()
         self.search_timer.setSingleShot(True)
         self.search_timer.timeout.connect(self.apply_filter_debounced)
 
         self.init_ui()
+        self.load_settings()
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -538,6 +821,8 @@ class MainWindow(QMainWindow):
             folder = urls[0].toLocalFile()
             if os.path.isdir(folder):
                 self.project_path_edit.setText(folder)
+                if not self.output_edit.text().strip():
+                    self.output_edit.setText(self._default_output_path())
                 self.scan_project()
                 self.append_log(f"Папка загружена перетаскиванием: {folder}", "INFO")
                 event.acceptProposedAction()
@@ -558,13 +843,13 @@ class MainWindow(QMainWindow):
         top.addWidget(QLabel("Папка проекта:"))
         top.addWidget(self.project_path_edit)
 
-        btn_browse = QPushButton("Обзор")
-        btn_browse.clicked.connect(self.browse_project)
-        top.addWidget(btn_browse)
+        self.browse_btn = QPushButton("Обзор")
+        self.browse_btn.clicked.connect(self.browse_project)
+        top.addWidget(self.browse_btn)
 
-        btn_scan = QPushButton("Сканировать")
-        btn_scan.clicked.connect(self.scan_project)
-        top.addWidget(btn_scan)
+        self.scan_btn = QPushButton("Сканировать")
+        self.scan_btn.clicked.connect(self.scan_project)
+        top.addWidget(self.scan_btn)
 
         layout.addLayout(top)
 
@@ -601,9 +886,12 @@ class MainWindow(QMainWindow):
 
         filter_layout.addWidget(QLabel("Поиск:"), 4, 0)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Часть имени файла...")
+        self.search_edit.setPlaceholderText("Часть имени файла или папки...")
         self.search_edit.textChanged.connect(self.on_search_changed)
         filter_layout.addWidget(self.search_edit, 4, 1)
+
+        self.auto_scan_check = QCheckBox("Автоскан последнего проекта")
+        filter_layout.addWidget(self.auto_scan_check, 5, 0, 1, 2)
 
         layout.addWidget(self.filter_group)
 
@@ -613,10 +901,11 @@ class MainWindow(QMainWindow):
         # Левая панель
         left_widget = QWidget()
         left_layout = QVBoxLayout(left_widget)
-        left_layout.addWidget(QLabel("Файлы проекта (клик по ☐ для выбора)"))
+        left_layout.addWidget(QLabel("Файлы проекта (чекбокс — выбор, клик — предпросмотр)"))
 
-        self.tree_widget = ModernTreeWidget()
+        self.tree_widget = ProjectTreeWidget()
         self.tree_widget.fileSelectionChanged.connect(self.on_file_selection_changed)
+        self.tree_widget.currentItemChanged.connect(self.on_tree_current_item_changed)
         left_layout.addWidget(self.tree_widget)
 
         btn_layout = QHBoxLayout()
@@ -641,6 +930,7 @@ class MainWindow(QMainWindow):
         self.preview_text = QPlainTextEdit()
         self.preview_text.setReadOnly(True)
         self.preview_text.setFont(QFont("Consolas", 10))
+        self.preview_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.preview_text.setStyleSheet("background-color: #1e1e1e; color: #d4d4d4; border: 1px solid #555;")
         right_layout.addWidget(self.preview_text)
 
@@ -671,6 +961,7 @@ class MainWindow(QMainWindow):
         bottom.addWidget(QLabel("Формат:"))
         self.format_combo = QComboBox()
         self.format_combo.addItems(["plain", "markdown"])
+        self.format_combo.currentTextChanged.connect(self.on_format_changed)
         bottom.addWidget(self.format_combo)
 
         self.include_tree_check = QCheckBox("Дерево проекта")
@@ -680,10 +971,10 @@ class MainWindow(QMainWindow):
         self.copy_to_clipboard_check = QCheckBox("Копировать в буфер (при экспорте)")
         bottom.addWidget(self.copy_to_clipboard_check)
 
-        btn_copy_only = QPushButton("📋 Копировать в буфер (без файла)")
-        btn_copy_only.setStyleSheet("background-color: #4c9aff; font: bold 11pt;")
-        btn_copy_only.clicked.connect(self.copy_only)
-        bottom.addWidget(btn_copy_only)
+        self.copy_only_btn = QPushButton("📋 Копировать в буфер (без файла)")
+        self.copy_only_btn.setStyleSheet("background-color: #4c9aff; font: bold 11pt;")
+        self.copy_only_btn.clicked.connect(self.copy_only)
+        bottom.addWidget(self.copy_only_btn)
 
         self.export_btn = QPushButton("✨ ЭКСПОРТ ✨")
         self.export_btn.setStyleSheet("background-color: #2c7da0; font: bold 12pt;")
@@ -695,6 +986,7 @@ class MainWindow(QMainWindow):
         # Статус
         status_layout = QHBoxLayout()
         self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         status_layout.addWidget(self.progress_bar)
 
@@ -702,18 +994,224 @@ class MainWindow(QMainWindow):
         status_layout.addWidget(self.status_label)
         layout.addLayout(status_layout)
 
+    # ------------------------ UI STATE ------------------------
+    def _set_indeterminate(self, label: str):
+        self.progress_bar.setRange(0, 0)
+        self.status_label.setText(label)
+
+    def _set_progress(self, label: str):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.status_label.setText(label)
+
+    def _set_ready(self, label: str = "Готов"):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.status_label.setText(label)
+
+    def _set_ui_locked(self, locked: bool):
+        widgets = [
+            self.project_path_edit,
+            self.browse_btn,
+            self.scan_btn,
+            self.tree_widget,
+            self.extensions_edit,
+            self.ignored_edit,
+            self.include_hidden,
+            self.recursive,
+            self.max_size_spin,
+            self.search_edit,
+            self.filter_group,
+            self.output_edit,
+            self.format_combo,
+            self.include_tree_check,
+            self.copy_to_clipboard_check,
+            self.copy_only_btn,
+            self.export_btn,
+            self.auto_scan_check,
+        ]
+        for w in widgets:
+            w.setEnabled(not locked)
+
+    def _track_worker(self, worker):
+        self._workers.add(worker)
+
+        def cleanup(*args):
+            self._workers.discard(worker)
+
+        worker.signals.finished.connect(cleanup)
+        worker.signals.error.connect(cleanup)
+
+    def _selected_total_size(self, files):
+        try:
+            return sum(f.stat().st_size for f in files if f.exists())
+        except Exception:
+            return 0
+
+    def _confirm_large_operation(self, selected_files, operation_name):
+        total_size = self._selected_total_size(selected_files)
+        if total_size > LARGE_OPERATION_WARN_BYTES:
+            reply = QMessageBox.question(
+                self,
+                "Большой проект",
+                f"Суммарный размер выбранных файлов: {total_size / (1024 * 1024):.1f} МБ.\n"
+                f"{operation_name} может быть медленным. Продолжить?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            return reply == QMessageBox.StandardButton.Yes
+        return True
+
+    def _default_output_path(self):
+        project = self.project_path_edit.text().strip()
+        if not project:
+            return ""
+        ext = ".md" if self.format_combo.currentText() == "markdown" else ".txt"
+        return str(Path(project) / f"project_export{ext}")
+
+    def _collect_tree_state(self):
+        unchecked_paths = [str(p) for p, checked in self.file_checked.items() if not checked]
+        expanded_paths = []
+
+        root = self.tree_widget.topLevelItem(0)
+
+        def walk(item):
+            path_str = str(item.data(0, ROLE_PATH) or "")
+            if item.childCount() > 0 and item.isExpanded() and path_str:
+                expanded_paths.append(path_str)
+            for i in range(item.childCount()):
+                walk(item.child(i))
+
+        if root:
+            walk(root)
+
+        return unchecked_paths, expanded_paths
+
+    def _restore_expanded_state(self):
+        root = self.tree_widget.topLevelItem(0)
+        if not root:
+            return
+
+        root.setExpanded(True)
+
+        def walk(item):
+            path_str = str(item.data(0, ROLE_PATH) or "")
+            try:
+                current_path = Path(path_str).resolve() if path_str else None
+            except Exception:
+                current_path = None
+
+            if current_path is not None and current_path in self.saved_expanded_paths:
+                item.setExpanded(True)
+
+            for i in range(item.childCount()):
+                walk(item.child(i))
+
+        walk(root)
+
+    # ------------------------ SETTINGS ------------------------
+    def _settings_bool(self, key, default=False):
+        value = self.settings.value(key, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.lower() in ("1", "true", "yes", "on")
+        return bool(value)
+
+    def _settings_list(self, key):
+        value = self.settings.value(key, [])
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [t for t in re.split(r"[,\n;]+", value) if t.strip()]
+        try:
+            return [str(v) for v in list(value)]
+        except TypeError:
+            return [str(value)]
+
+    def load_settings(self):
+        self._loading_settings = True
+        try:
+            geom = self.settings.value("geometry")
+            if geom is not None:
+                self.restoreGeometry(geom)
+
+            self.project_path_edit.setText(self.settings.value("project_path", ""))
+            self.output_edit.setText(self.settings.value("output_path", ""))
+            self.format_combo.setCurrentText(self.settings.value("format", "plain"))
+
+            self.include_tree_check.setChecked(self._settings_bool("include_tree", True))
+            self.copy_to_clipboard_check.setChecked(self._settings_bool("copy_to_clipboard", False))
+            self.include_hidden.setChecked(self._settings_bool("include_hidden", False))
+            self.recursive.setChecked(self._settings_bool("recursive", True))
+            self.filter_group.setChecked(self._settings_bool("filters_enabled", True))
+            self.auto_scan_check.setChecked(self._settings_bool("auto_scan_last_project", True))
+
+            self.extensions_edit.setText(self.settings.value("extensions", " ".join(sorted(DEFAULT_TEXT_EXTENSIONS))))
+            self.ignored_edit.setText(self.settings.value("ignored_dirs", " ".join(sorted(DEFAULT_IGNORED_DIRS))))
+            self.search_edit.setText(self.settings.value("search_text", ""))
+
+            try:
+                self.max_size_spin.setValue(float(self.settings.value("max_size_mb", 10.0)))
+            except (TypeError, ValueError):
+                self.max_size_spin.setValue(10.0)
+
+            unchecked_paths = self._settings_list("unchecked_paths")
+            self.saved_unchecked_paths = {Path(p).resolve() for p in unchecked_paths}
+
+            expanded_paths = self._settings_list("expanded_paths")
+            self.saved_expanded_paths = {Path(p).resolve() for p in expanded_paths}
+
+            if not self.output_edit.text().strip() and self.project_path_edit.text().strip():
+                self.output_edit.setText(self._default_output_path())
+
+        finally:
+            self._loading_settings = False
+
+        project = self.project_path_edit.text().strip()
+        if self.auto_scan_check.isChecked() and project and Path(project).is_dir():
+            QTimer.singleShot(0, self.scan_project)
+
+    def save_settings(self):
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("project_path", self.project_path_edit.text())
+        self.settings.setValue("output_path", self.output_edit.text())
+        self.settings.setValue("format", self.format_combo.currentText())
+
+        self.settings.setValue("include_tree", self.include_tree_check.isChecked())
+        self.settings.setValue("copy_to_clipboard", self.copy_to_clipboard_check.isChecked())
+        self.settings.setValue("include_hidden", self.include_hidden.isChecked())
+        self.settings.setValue("recursive", self.recursive.isChecked())
+        self.settings.setValue("filters_enabled", self.filter_group.isChecked())
+        self.settings.setValue("auto_scan_last_project", self.auto_scan_check.isChecked())
+
+        self.settings.setValue("extensions", self.extensions_edit.text())
+        self.settings.setValue("ignored_dirs", self.ignored_edit.text())
+        self.settings.setValue("search_text", self.search_edit.text())
+        self.settings.setValue("max_size_mb", self.max_size_spin.value())
+
+        unchecked_paths, expanded_paths = self._collect_tree_state()
+        self.settings.setValue("unchecked_paths", unchecked_paths)
+        self.settings.setValue("expanded_paths", expanded_paths)
+
+        self.settings.sync()
+
+    def closeEvent(self, event):
+        self.save_settings()
+        super().closeEvent(event)
+
     # ------------------------ ДЕЙСТВИЯ ------------------------
     def browse_project(self):
         folder = QFileDialog.getExistingDirectory(self, "Выбрать папку проекта")
         if folder:
             self.project_path_edit.setText(folder)
+            if not self.output_edit.text().strip():
+                self.output_edit.setText(self._default_output_path())
             self.scan_project()
 
     def browse_output(self):
         init = self.output_edit.text().strip()
-        if not init and self.project_path_edit.text().strip():
-            ext = ".md" if self.format_combo.currentText() == "markdown" else ".txt"
-            init = str(Path(self.project_path_edit.text().strip()) / f"project_export{ext}")
+        if not init:
+            init = self._default_output_path()
 
         f, _ = QFileDialog.getSaveFileName(
             self,
@@ -724,146 +1222,205 @@ class MainWindow(QMainWindow):
         if f:
             self.output_edit.setText(f)
 
+    def on_format_changed(self, fmt):
+        if self._loading_settings:
+            return
+
+        path = self.output_edit.text().strip()
+        if not path:
+            self.output_edit.setText(self._default_output_path())
+            return
+
+        p = Path(path)
+        if not p.suffix or p.suffix.lower() in {".txt", ".md"}:
+            new_suffix = ".md" if fmt == "markdown" else ".txt"
+            self.output_edit.setText(str(p.with_suffix(new_suffix)))
+
     def scan_project(self):
-        if not self.project_path_edit.text().strip():
+        project = self.project_path_edit.text().strip()
+        if not project:
             QMessageBox.warning(self, "Внимание", "Выберите папку проекта")
             return
 
+        if not Path(project).is_dir():
+            QMessageBox.warning(self, "Внимание", "Указанная папка не существует")
+            return
+
+        if not self.output_edit.text().strip():
+            self.output_edit.setText(self._default_output_path())
+
+        self._set_ui_locked(True)
+        self.tree_widget.setUpdatesEnabled(False)
         self.tree_widget.clear()
-        self.log_text.clear()
         self.preview_text.clear()
-        self.progress_bar.setValue(0)
-        self.status_label.setText("Сканирование...")
-        self.export_btn.setEnabled(False)
+        self._set_indeterminate("Сканирование...")
+
+        self.append_log("Начато сканирование проекта", "INFO")
 
         worker = ScanWorker(
-            self.project_path_edit.text().strip(),
+            project,
             self.extensions_edit.text(),
             self.ignored_edit.text(),
             self.include_hidden.isChecked(),
             self.recursive.isChecked(),
             self.max_size_spin.value()
         )
+        self._track_worker(worker)
+
         worker.signals.log.connect(self.append_log)
         worker.signals.tree_built.connect(self.build_tree)
         worker.signals.error.connect(self.on_error)
-        worker.signals.finished.connect(lambda: self.status_label.setText("Сканирование завершено"))
+
         self.threadpool.start(worker)
 
-    def build_tree(self, files, file_checked):
-        old_checked = getattr(self, 'file_checked', {})
-        new_checked = {}
+    def build_tree(self, files, file_checked, project_path):
+        try:
+            old_checked = dict(self.file_checked)
 
-        for f in files:
-            new_checked[f] = old_checked.get(f, True)
+            resolved_files = []
+            for f in files:
+                try:
+                    resolved_files.append(Path(f).resolve())
+                except Exception:
+                    resolved_files.append(Path(f))
 
-        self.file_checked = new_checked
-        self.all_files = files
+            new_checked = {}
+            for f in resolved_files:
+                if f in old_checked:
+                    checked = old_checked[f]
+                elif f in self.saved_unchecked_paths:
+                    checked = False
+                else:
+                    checked = file_checked.get(f, True) if isinstance(file_checked, dict) else True
+                new_checked[f] = checked
 
-        self.tree_widget.clear()
-        root_path = Path(self.project_path_edit.text()).resolve()
+            self.file_checked = new_checked
+            self.all_files = resolved_files
 
-        root_item = QTreeWidgetItem(self.tree_widget)
-        root_item.setText(0, root_path.name or str(root_path))
-        root_item.setFirstColumnSpanned(True)
-        root_item.setExpanded(True)
+            root_path = Path(project_path).resolve()
 
-        node_map = {root_path: root_item}
+            with QSignalBlocker(self.tree_widget):
+                self.tree_widget.clear()
 
-        for f in files:
-            try:
-                rel = f.relative_to(root_path)
-            except Exception:
-                continue
+                root_item = self.tree_widget.add_root(root_path.name or str(root_path), root_path)
+                node_map = {root_path: root_item}
 
-            parts = rel.parts
-            cur_path = root_path
-            cur_item = root_item
+                for f in resolved_files:
+                    try:
+                        rel = f.relative_to(root_path)
+                    except Exception:
+                        continue
 
-            for part in parts[:-1]:
-                cur_path = cur_path / part
-                if cur_path not in node_map:
-                    new_item = QTreeWidgetItem(cur_item)
-                    new_item.setData(0, Qt.ItemDataRole.UserRole, True)
-                    new_item.setData(0, Qt.ItemDataRole.UserRole + 1, part)
-                    self.tree_widget._update_display(new_item, True)
-                    new_item.setExpanded(True)
-                    node_map[cur_path] = new_item
-                cur_item = node_map[cur_path]
+                    parts = rel.parts
+                    cur_path = root_path
+                    cur_item = root_item
 
-            try:
-                size = f.stat().st_size
-                size_str = f"{size/1024:.1f} KB" if size < 1024 * 1024 else f"{size/(1024*1024):.1f} MB"
-            except Exception:
-                size_str = "?"
+                    for part in parts[:-1]:
+                        cur_path = cur_path / part
+                        if cur_path not in node_map:
+                            rel_folder = str(cur_path.relative_to(root_path))
+                            new_item = self.tree_widget.add_folder(cur_item, part, cur_path, rel_folder, checked=True)
+                            node_map[cur_path] = new_item
+                        cur_item = node_map[cur_path]
 
-            ext = f.suffix.lower() or "?"
-            checked = self.file_checked.get(f, True)
-            self.tree_widget.add_file(cur_item, f.name, size_str, ext, f, checked)
+                    try:
+                        size = f.stat().st_size
+                        size_str = format_size(size)
+                    except Exception:
+                        size_str = "?"
 
-        self.tree_widget.expandAll()
-        self.export_btn.setEnabled(True)
-        self.status_label.setText(f"Найдено файлов: {len(files)}")
+                    ext = f.suffix.lower() or "?"
+                    checked = self.file_checked.get(f, True)
+                    self.tree_widget.add_file(cur_item, f.name, size_str, ext, f, str(rel), checked)
 
-    def on_search_changed(self):
+                self.tree_widget.recalculate_branch_states(root_item)
+
+            self.tree_widget.setEnabled(True)
+            root_item.setExpanded(True)
+            self._restore_expanded_state()
+
+            self._set_ready(f"Найдено файлов: {len(resolved_files)}")
+            self._set_ui_locked(False)
+
+            self.apply_filter_debounced()
+
+        except Exception as e:
+            self.on_error(str(e))
+        finally:
+            self.tree_widget.setUpdatesEnabled(True)
+
+    def on_search_changed(self, text=""):
         self.search_timer.start(300)
 
     def apply_filter_debounced(self):
         pattern = self.search_edit.text().strip().lower()
+        root = self.tree_widget.topLevelItem(0)
+        if not root:
+            return
 
         def show_all(item):
             item.setHidden(False)
             for i in range(item.childCount()):
                 show_all(item.child(i))
 
-        def filter_item(item):
-            if item.childCount() == 0:
-                name = item.data(0, Qt.ItemDataRole.UserRole + 1) or ""
-                visible = pattern in name.lower()
-                item.setHidden(not visible)
-                return visible
-
-            any_visible = False
-            for i in range(item.childCount()):
-                if filter_item(item.child(i)):
-                    any_visible = True
-            item.setHidden(not any_visible)
-            return any_visible
-
         if not pattern:
-            for i in range(self.tree_widget.topLevelItemCount()):
-                show_all(self.tree_widget.topLevelItem(i))
+            show_all(root)
+            root.setHidden(False)
             return
 
-        root = self.tree_widget.topLevelItem(0)
-        if root:
-            filter_item(root)
+        def item_text(item):
+            name = str(item.data(0, ROLE_BASE_NAME) or "")
+            rel = str(item.data(0, ROLE_REL_PATH) or "")
+            return f"{name} {rel}".lower()
 
-    def on_tree_item_clicked(self, item, column):
-        if column == 0 and item.childCount() == 0:
-            file_path_str = item.data(0, Qt.ItemDataRole.UserRole + 2)
+        def filter_item(item, is_root=False):
+            own_match = pattern in item_text(item)
+            child_match = False
+
+            for i in range(item.childCount()):
+                if filter_item(item.child(i), False):
+                    child_match = True
+
+            visible = is_root or own_match or child_match
+            item.setHidden(False if is_root else not visible)
+            return visible
+
+        filter_item(root, True)
+
+    def on_tree_current_item_changed(self, current, previous):
+        if current and current.childCount() == 0:
+            file_path_str = current.data(0, ROLE_PATH)
             if file_path_str:
                 self.show_preview(Path(file_path_str))
+        else:
+            self.preview_text.clear()
 
     def show_preview(self, path):
-        content = ExportFormatter.read_file(path)
+        if not Path(path).exists():
+            self.preview_text.setPlainText("[Файл не найден]")
+            return
+
+        try:
+            size = path.stat().st_size
+        except Exception:
+            size = None
+
+        if size is not None and size > MAX_PREVIEW_BYTES:
+            self.preview_text.setPlainText(
+                f"[Предпросмотр отключён: файл слишком большой]\n"
+                f"Путь: {path}\n"
+                f"Размер: {format_size(size)}"
+            )
+            return
+
+        content = ExportFormatter.read_preview(path, MAX_PREVIEW_BYTES)
         self.preview_text.setPlainText(content)
 
     def on_file_selection_changed(self, file_path_str, checked):
-        self.file_checked[Path(file_path_str)] = checked
+        self.file_checked[Path(file_path_str).resolve()] = checked
 
     def _set_recursive_check(self, item, checked):
-        if item.childCount() == 0:
-            item.setData(0, Qt.ItemDataRole.UserRole, checked)
-            self.tree_widget._update_display(item, checked)
-            f_str = item.data(0, Qt.ItemDataRole.UserRole + 2)
-            if f_str:
-                self.file_checked[Path(f_str)] = checked
-        else:
-            item.setData(0, Qt.ItemDataRole.UserRole, checked)
-            self.tree_widget._update_display(item, checked)
-            for i in range(item.childCount()):
-                self._set_recursive_check(item.child(i), checked)
+        self.tree_widget.set_subtree_checked(item, checked)
 
     def select_all(self):
         root = self.tree_widget.topLevelItem(0)
@@ -882,10 +1439,10 @@ class MainWindow(QMainWindow):
 
         def collect(item):
             if item.childCount() == 0:
-                if item.data(0, Qt.ItemDataRole.UserRole):
-                    f_str = item.data(0, Qt.ItemDataRole.UserRole + 2)
+                if item.checkState(0) == Qt.CheckState.Checked:
+                    f_str = item.data(0, ROLE_PATH)
                     if f_str:
-                        selected.append(Path(f_str))
+                        selected.append(Path(f_str).resolve())
             else:
                 for i in range(item.childCount()):
                     collect(item.child(i))
@@ -912,34 +1469,19 @@ class MainWindow(QMainWindow):
             return
 
         out = self._ensure_output_path(self.output_edit.text())
-        if not out and self.project_path_edit.text().strip():
-            ext = ".md" if self.format_combo.currentText() == "markdown" else ".txt"
-            out = str(Path(self.project_path_edit.text().strip()) / f"project_export{ext}")
+        if not out:
+            out = self._default_output_path()
             self.output_edit.setText(out)
 
         if not out:
             QMessageBox.warning(self, "Внимание", "Укажите выходной файл")
             return
 
-        try:
-            total_size = sum(f.stat().st_size for f in selected if f.exists())
-        except Exception:
-            total_size = 0
+        if not self._confirm_large_operation(selected, "Экспорт"):
+            return
 
-        if total_size > 20 * 1024 * 1024:
-            reply = QMessageBox.question(
-                self,
-                "Большой проект",
-                f"Суммарный размер выбранных файлов: {total_size / (1024 * 1024):.1f} МБ.\n"
-                "Копирование в буфер может быть медленным. Продолжить?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-            )
-            if reply == QMessageBox.StandardButton.No:
-                return
-
-        self.progress_bar.setValue(0)
-        self.status_label.setText("Экспорт...")
-        self.export_btn.setEnabled(False)
+        self._set_ui_locked(True)
+        self._set_progress("Экспорт...")
 
         worker = ExportWorker(
             selected,
@@ -949,11 +1491,16 @@ class MainWindow(QMainWindow):
             self.include_tree_check.isChecked(),
             self.copy_to_clipboard_check.isChecked()
         )
+        self._track_worker(worker)
+
         worker.signals.log.connect(self.append_log)
-        worker.signals.progress.connect(lambda cur, total: self.progress_bar.setValue(int(cur / total * 100)))
+        worker.signals.progress.connect(
+            lambda cur, total: self.progress_bar.setValue(int(cur / total * 100)) if total else None
+        )
         worker.signals.error.connect(self.on_error)
         worker.signals.clipboard_ready.connect(lambda txt: QGuiApplication.clipboard().setText(txt))
         worker.signals.finished.connect(lambda: self.export_finished(out))
+
         self.threadpool.start(worker)
 
     def copy_only(self):
@@ -962,25 +1509,11 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Внимание", "Не выбран ни один файл")
             return
 
-        try:
-            total_size = sum(f.stat().st_size for f in selected if f.exists())
-        except Exception:
-            total_size = 0
+        if not self._confirm_large_operation(selected, "Копирование в буфер"):
+            return
 
-        if total_size > 20 * 1024 * 1024:
-            reply = QMessageBox.question(
-                self,
-                "Большой проект",
-                f"Суммарный размер выбранных файлов: {total_size / (1024 * 1024):.1f} МБ.\n"
-                "Копирование в буфер может быть медленным. Продолжить?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-            )
-            if reply == QMessageBox.StandardButton.No:
-                return
-
-        self.progress_bar.setValue(0)
-        self.status_label.setText("Копирование в буфер...")
-        self.export_btn.setEnabled(False)
+        self._set_ui_locked(True)
+        self._set_progress("Копирование в буфер...")
 
         worker = CopyOnlyWorker(
             selected,
@@ -988,22 +1521,26 @@ class MainWindow(QMainWindow):
             self.format_combo.currentText(),
             self.include_tree_check.isChecked()
         )
+        self._track_worker(worker)
+
         worker.signals.log.connect(self.append_log)
         worker.signals.error.connect(self.on_error)
+        worker.signals.progress.connect(
+            lambda cur, total: self.progress_bar.setValue(int(cur / total * 100)) if total else None
+        )
         worker.signals.clipboard_ready.connect(lambda txt: QGuiApplication.clipboard().setText(txt))
         worker.signals.finished.connect(self.copy_finished)
+
         self.threadpool.start(worker)
 
     def copy_finished(self):
-        self.status_label.setText("Готово (скопировано в буфер)")
-        self.export_btn.setEnabled(True)
-        self.progress_bar.setValue(0)
+        self._set_ready("Готово (скопировано в буфер)")
+        self._set_ui_locked(False)
         QMessageBox.information(self, "Успех", "Содержимое скопировано в буфер обмена")
 
     def export_finished(self, path):
-        self.status_label.setText("Экспорт завершён")
-        self.export_btn.setEnabled(True)
-        self.progress_bar.setValue(0)
+        self._set_ready("Экспорт завершён")
+        self._set_ui_locked(False)
         QMessageBox.information(self, "Готово", f"Экспорт завершён!\n{path}")
 
     def append_log(self, msg, level="INFO"):
@@ -1011,14 +1548,18 @@ class MainWindow(QMainWindow):
         self.log_text.appendPlainText(f"[{timestamp}] {level}: {msg}")
 
     def on_error(self, err_msg):
+        self.tree_widget.setUpdatesEnabled(True)
+        self.tree_widget.setEnabled(True)
+        self._set_ready("Ошибка")
+        self._set_ui_locked(False)
         QMessageBox.critical(self, "Ошибка", err_msg)
-        self.status_label.setText("Ошибка")
-        self.export_btn.setEnabled(True)
-        self.progress_bar.setValue(0)
 
 
 def main():
     app = QApplication(sys.argv)
+    app.setOrganizationName(APP_ORG)
+    app.setApplicationName(APP_NAME)
+
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
